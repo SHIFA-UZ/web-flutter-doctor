@@ -78,8 +78,7 @@ private val notes =
             listOf(
                 ConsultationNote(
                     1,
-                    // No transcript here: its "Show transcript" link (D-22) has no recorded screenshot yet.
-                    "SUBJECTIVE:\nPain on chewing.",
+                    "SUBJECTIVE:\nPain on chewing.\n\nTRANSCRIPT:\nhidden",
                     source = ConsultationNote.AI_DRAFT,
                 ),
             ),

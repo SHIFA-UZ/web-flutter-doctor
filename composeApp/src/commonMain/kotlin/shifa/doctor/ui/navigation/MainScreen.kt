@@ -57,7 +57,6 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import shifa.doctor.data.catalog.Profession
 import shifa.doctor.data.model.CalendarEntry
-import shifa.doctor.data.model.VisitKind
 import shifa.doctor.data.profile.profileRepository
 import shifa.doctor.data.push.Push
 import shifa.doctor.data.subscription.DoctorFeature
@@ -168,9 +167,6 @@ import shifa.doctor.ui.profile.SettingsScreen
 import shifa.doctor.ui.register.label
 import shifa.doctor.ui.schedule.LocationsScreen
 import shifa.doctor.ui.schedule.ScheduleScreen
-import shifa.doctor.ui.sevara.AgentsSection
-import shifa.doctor.ui.sevara.LocalSevaraRecorder
-import shifa.doctor.ui.sevara.WaitingRecordingScreen
 import shifa.doctor.ui.tasks.CreateTaskScreen
 import shifa.doctor.ui.tasks.TaskDetailScreen
 import shifa.doctor.ui.tasks.TasksScreen
@@ -184,7 +180,6 @@ import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
 import shifa.doctor.ui.visit.VisitScreen
-import shifa.doctor.ui.visitrecord.VisitRecordScreen
 import shifa.doctor.ui.widgets.EmptyState
 import shifa.doctor.ui.widgets.LocalRootReselect
 import shifa.doctor.ui.widgets.LocalWideLayout
@@ -198,7 +193,6 @@ import shifa.doctor.utils.PracticeClock
 import shifa.doctor.utils.currentInstant
 import shifa.doctor.utils.doctorDisplayName
 import shifa.doctor.utils.isDebugBuild
-import shifa.doctor.utils.rememberVoiceRecorder
 import shifa.doctor.utils.showBrowserPath
 import shifa.doctor.utils.tr
 
@@ -302,11 +296,7 @@ fun MainScreen(
         viewModel.pushOpened()
         actions.openOverHome(go, documentTitle)
     }
-    // SEVARA-01: Sevara's recorder lives with the shell, so a recording goes on while Home is left for another page.
-    val sevaraRecorder = rememberVoiceRecorder()
-    CompositionLocalProvider(LocalSevaraRecorder provides sevaraRecorder) {
-        MainScreenContent(state, actions, identity = shellIdentity())
-    }
+    MainScreenContent(state, actions, identity = shellIdentity())
     SignOutSheet(question, signOut::confirm, signOut::cancel)
 }
 
@@ -414,20 +404,6 @@ fun MainScreenContent(
                 actions.openCalendar()
             },
             onOpen = actions.push,
-            // AGENTS-01: the agents above the chat (doctors only): Sevara, what waits for a check, later agents.
-            agents = {
-                if (!state.staff) {
-                    AgentsSection(
-                        onOpenCheck = {
-                            actions.push(ShellRoute.VisitRecord(it, currentInstant().toEpochMilliseconds()))
-                        },
-                        // SEVARA-03: a recording kept without a patient, to read and file.
-                        onOpenRecording = {
-                            actions.push(ShellRoute.WaitingRecording(it, currentInstant().toEpochMilliseconds()))
-                        },
-                    )
-                }
-            },
         )
     },
     // A route's screen; shell previews pass a stand-in (the tabs' screens read repositories and the clock).
@@ -647,19 +623,6 @@ private fun RouteContent(
                         seePlans = { actions.push(ShellRoute.Profile(ProfileSection.Subscription)) },
                         // HOME-04: a target opens over Home (Back returns to it); chat is its tab.
                         openNotification = { go -> actions.openOverHome(go, documentTitle) },
-                        // SEVARA-01: a visit Sevara recorded opens as the hero's Start does.
-                        openVisit = {
-                            actions.push(
-                                ShellRoute.Visit(it, VisitKind.InPerson, currentInstant().toEpochMilliseconds()),
-                            )
-                        },
-                        openCheck = {
-                            actions.push(ShellRoute.VisitRecord(it, currentInstant().toEpochMilliseconds()))
-                        },
-                        // SEVARA-03: a recording kept without a patient, to read and file.
-                        openRecording = {
-                            actions.push(ShellRoute.WaitingRecording(it, currentInstant().toEpochMilliseconds()))
-                        },
                     ),
                 )
             } else if (route.tab == ShellTab.Tasks && !staff) {
@@ -899,11 +862,6 @@ private fun RouteContent(
                 onStart = {
                     actions.push(ShellRoute.Visit(it.appointmentId, it.kind, currentInstant().toEpochMilliseconds()))
                 },
-                // VISIT-REC-01: the finished visit's notes, facts and transcript (the doctor's own visits only).
-                onOpenRecord =
-                    { id: Long ->
-                        actions.push(ShellRoute.VisitRecord(id, currentInstant().toEpochMilliseconds()))
-                    }.takeIf { !staff },
                 onOpenDocument = {
                         patientId,
                         d,
@@ -933,27 +891,6 @@ private fun RouteContent(
                 },
                 video = route.kind == shifa.doctor.data.model.VisitKind.Video,
             )
-        // SEVARA-03: once the recording is filed, its visit opens from here (its own screen, or its record to check).
-        is ShellRoute.WaitingRecording ->
-            WaitingRecordingScreen(
-                route.recordingId,
-                onBack = actions.back,
-                onOpenVisit = {
-                    actions.push(ShellRoute.Visit(it, VisitKind.InPerson, currentInstant().toEpochMilliseconds()))
-                },
-                onOpenCheck = {
-                    actions.push(ShellRoute.VisitRecord(it, currentInstant().toEpochMilliseconds()))
-                },
-            )
-        is ShellRoute.VisitRecord ->
-            VisitRecordScreen(
-                route.appointmentId,
-                onBack = actions.back,
-                // CHECK-01: a visit that is still open is edited and ended in its own screen.
-                onOpenVisit = {
-                    actions.push(ShellRoute.Visit(it, VisitKind.InPerson, currentInstant().toEpochMilliseconds()))
-                },
-            )
         ShellRoute.Locations -> LocationsScreen(onClose = actions.back)
         is ShellRoute.Search ->
             PatientSearchScreen(
@@ -975,9 +912,6 @@ private fun RouteContent(
                 },
                 onOpenDocument = { d, title ->
                     actions.push(ShellRoute.Document(route.id, d.id, title, route.clinicId))
-                },
-                onOpenVisitRecord = { visit ->
-                    actions.push(ShellRoute.VisitRecord(visit, currentInstant().toEpochMilliseconds()))
                 },
                 onOpenForm = { formId ->
                     actions.push(

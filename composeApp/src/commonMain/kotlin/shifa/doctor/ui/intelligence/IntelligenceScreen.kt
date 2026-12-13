@@ -131,9 +131,6 @@ class IntelligenceActions(
     val delete: () -> Unit = {},
     val export: () -> Unit = {},
     val dismissBanner: () -> Unit = {},
-    // INTEL-11: the training question's two answers, and closing it without one.
-    val answerConsent: (Boolean) -> Unit = {},
-    val closeConsent: () -> Unit = {},
 )
 
 /**
@@ -151,8 +148,6 @@ fun IntelligenceScreen(
     onOpenCalendar: (LocalDate?) -> Unit = {},
     // A visit or a document opened from a card (INTEL-07/08), over Intelligence: Back returns to the thread.
     onOpen: (ShellRoute) -> Unit = {},
-    // AGENTS-01: the agents, first on the welcome (above the greeting and the starters); nothing in a conversation.
-    agents: @Composable () -> Unit = {},
     viewModel: IntelligenceViewModel = viewModel { IntelligenceViewModel() },
     thread: ThreadViewModel = viewModel { ThreadViewModel() },
 ) {
@@ -210,11 +205,6 @@ fun IntelligenceScreen(
             stopTake = thread.voice::stopTake,
             discard = thread.voice::discard,
             handsFreeOff = thread.voice::handsFreeOff,
-            rate = thread::rate,
-            ratingReason = thread::ratingReason,
-            ratingComment = thread::ratingComment,
-            sendRating = thread::sendRatingReason,
-            skipRating = thread::skipRatingReason,
         )
     LifecycleResumeEffect(viewModel) {
         viewModel.load()
@@ -256,8 +246,6 @@ fun IntelligenceScreen(
                 }
             },
             dismissBanner = viewModel::dismissBanner,
-            answerConsent = viewModel::answerConsent,
-            closeConsent = viewModel::closeConsent,
         ),
     ) { s ->
         val chat = s.active
@@ -310,7 +298,6 @@ fun IntelligenceScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = ShifaSpacing.Inset.Md, vertical = ShifaSize.S16),
                 ) {
-                    agents()
                     WelcomeBody(doctorName, s.store.sessions, s.active?.id, currentInstant(), thread::send, {
                         thread.stop()
                         viewModel.select(it)
@@ -326,10 +313,6 @@ fun IntelligenceScreen(
             }
         }
         codeBanner(voice.banner, thread.voice::dismiss)?.let {
-            Box(Modifier.padding(horizontal = ShifaSpacing.Inset.Md, vertical = ShifaSize.S4)) { it() }
-        }
-        // INTEL-11: a rating the backend didn't take (the thumb is back as it was).
-        codeBanner(turn.ratingError, thread::dismissRatingError)?.let {
             Box(Modifier.padding(horizontal = ShifaSpacing.Inset.Md, vertical = ShifaSize.S4)) { it() }
         }
         // A take whose upload failed is kept: Retry sends it again.
@@ -371,7 +354,6 @@ internal fun IntelligenceContent(
             )
         }
     }
-    if (state.consentAsk) TrainingConsentSheet(state, actions)
 }
 
 /** Back, "Shifa Intelligence" with its subtitle, History, New conversation; the options only in a conversation. */

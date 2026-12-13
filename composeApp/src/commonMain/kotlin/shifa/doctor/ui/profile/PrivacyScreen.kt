@@ -111,7 +111,6 @@ fun PrivacyScreen(
             confirm = viewModel::confirm,
             resend = viewModel::resend,
         ),
-        aiChats = { AiChatsPrivacySection() },
     )
 }
 
@@ -120,8 +119,6 @@ fun PrivacyScreen(
 fun PrivacyContent(
     state: PrivacyUiState,
     actions: PrivacyActions,
-    // INTEL-11: "Shifa AI and your chats" (the training switch, delete all), between the data rows and the account.
-    aiChats: @Composable () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().background(ShifaColors.Bg.Canvas)) {
         ShifaSubHeader(tr(Res.string.privacyAndData), Modifier.statusBarsPadding(), onBack = actions.back)
@@ -155,7 +152,6 @@ fun PrivacyContent(
                     )
                 }
             }
-            aiChats()
             ShifaSection(tr(Res.string.deleteAccount)) {
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S12)) {
                     Text(

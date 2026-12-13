@@ -173,7 +173,6 @@ import shifa.doctor.generated.resources.smsServiceUnavailable
 import shifa.doctor.generated.resources.smsTestSent
 import shifa.doctor.generated.resources.tabComesLater
 import shifa.doctor.generated.resources.takeExtraCareForChronicDiseasePatient
-import shifa.doctor.generated.resources.twinTab
 import shifa.doctor.generated.resources.username
 import shifa.doctor.ui.calendar.SlotPickSheet
 import shifa.doctor.ui.calendar.longDate
@@ -203,7 +202,6 @@ import shifa.doctor.ui.theme.ShifaRadius
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
-import shifa.doctor.ui.twin.PatientTwinTab
 import shifa.doctor.ui.widgets.EmptyState
 import shifa.doctor.ui.widgets.PressVariant
 import shifa.doctor.ui.widgets.ShifaAvatar
@@ -243,18 +241,7 @@ enum class RecordTab(
     Documents(Res.string.documents),
     Forms(Res.string.formsTab),
     Activity(Res.string.activityTab),
-
-    // TWIN-01: the patient twin. Last in the enum and placed second by [recordTabs]; doctors only.
-    Twin(Res.string.twinTab),
 }
-
-/** The tabs a record shows: doctors get the twin after the overview; clinic staff get neither it nor the forms. */
-internal fun recordTabs(staff: Boolean): List<RecordTab> =
-    if (staff) {
-        RecordTab.entries - RecordTab.Forms - RecordTab.Twin
-    } else {
-        listOf(RecordTab.Overview, RecordTab.Twin) + (RecordTab.entries - RecordTab.Overview - RecordTab.Twin)
-    }
 
 /** The record tab's screen id (only [PatientDetailScreen] sends it). */
 private val RecordTab.trackScreen: TrackScreen
@@ -266,7 +253,6 @@ private val RecordTab.trackScreen: TrackScreen
             RecordTab.Documents -> TrackScreen.PatientDocuments
             RecordTab.Forms -> TrackScreen.PatientForms
             RecordTab.Activity -> TrackScreen.PatientActivity
-            RecordTab.Twin -> TrackScreen.PatientTwin
         }
 
 data class PatientDetailUiState(
@@ -786,8 +772,6 @@ data class PatientDetailActions(
     // AI-09: "AI summary" in the header; null hides it (below PRO, or clinic staff).
     val briefing: (() -> Unit)? = null,
     val retryVisits: () -> Unit = {},
-    // VISIT-REC-01: a finished visit's notes, facts and transcript; null leaves the visit rows as they were.
-    val openVisitRecord: ((Long) -> Unit)? = null,
     val documents: DocumentsActions = DocumentsActions(),
     val forms: FormsActions = FormsActions(),
 )
@@ -812,8 +796,6 @@ fun PatientDetailScreen(
     // CARE-02/03: the ⋮ sheet's "Find therapy partner" and "Care partnerships" (doctors only, flow 06/12 §2).
     onFindPartner: ((Patient) -> Unit)? = null,
     onPartnerships: ((Patient) -> Unit)? = null,
-    // VISIT-REC-01: a finished visit of the signed-in doctor, by its id.
-    onOpenVisitRecord: ((Long) -> Unit)? = null,
     viewModel: PatientDetailViewModel =
         viewModel(key = "patient-$id-$clinicId") { PatientDetailViewModel(id, clinicId = clinicId) },
     documents: PatientDocumentsViewModel =
@@ -888,8 +870,6 @@ fun PatientDetailScreen(
                 },
             briefing = { briefingOpen = true }.takeIf { briefingAllowed },
             retryVisits = viewModel::retryVisits,
-            // The doctor's own record of the patient lists his own visits; a clinic's lists every doctor's.
-            openVisitRecord = onOpenVisitRecord.takeIf { !staff && clinicId == null },
             documents =
                 DocumentsActions(
                     retry = documents::load,
@@ -933,8 +913,7 @@ fun PatientDetailScreen(
         formsState,
         timeline = if (timelineAllowed) ({ ClinicalTimeline(id) }) else null,
         prophylaxis = clinicId?.let { c -> { ProphylaxisCard(id, c) } },
-        tabs = recordTabs(staff),
-        twin = if (staff) null else ({ PatientTwinTab(id, onOpenVisitRecord) }),
+        tabs = if (staff) RecordTab.entries - RecordTab.Forms else RecordTab.entries,
     )
     UploadSheets(upload, uploads, sources)
     DocumentEditSheets(docs.edit, documents)
@@ -998,9 +977,7 @@ fun PatientDetailContent(
     // CLINIC-06: the clinic's prophylaxis card under Medical info; only in a clinic's scope.
     prophylaxis: (@Composable () -> Unit)? = null,
     // Clinic staff get no Forms tab (the backend keeps patient forms to doctors).
-    tabs: List<RecordTab> = RecordTab.entries - RecordTab.Twin,
-    // TWIN-01: the Twin tab's content; null for clinic staff, who have no such tab.
-    twin: (@Composable () -> Unit)? = null,
+    tabs: List<RecordTab> = RecordTab.entries,
 ) = Column(Modifier.fillMaxSize().background(ShifaColors.Bg.Canvas).imePadding()) {
     // No title: the header below names the patient (flow 06/03 §3.1). ⋮ once the patient is read (CARE-02/03).
     val more = state.patient?.takeIf { actions.findPartner != null || actions.partnerships != null }
@@ -1067,7 +1044,6 @@ fun PatientDetailContent(
                                             MedicalInfo(patient, state, actions.medical)
                                             prophylaxis?.invoke()
                                         }
-                                        RecordTab.Twin -> twin?.invoke()
                                         else -> EmptyState(tr(Res.string.tabComesLater), Res.drawable.ic_users_22)
                                     }
                                 }

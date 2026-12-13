@@ -939,43 +939,6 @@ class DemoBackendTest {
         }
 
     @Test
-    fun `the demo stores no chats but answers their routes, and asks the training question until it is answered`() =
-        runTest {
-            val ai = shifa.doctor.data.ai.AiRepository({ client })
-            val chats = shifa.doctor.data.intelligence.AiChatsRepository({ client })
-            val ask =
-                shifa.doctor.data.model.AiRequest(
-                    listOf(shifa.doctor.data.model.AiMessage("user", "My day?")),
-                    "EN",
-                    conversationId = "s-1",
-                    savedEvent = true,
-                )
-            val saved = mutableListOf<shifa.doctor.data.model.AiStreamEvent.Saved>()
-            repeat(2) {
-                ai.stream(ask, morning = true) { e ->
-                    if (e is shifa.doctor.data.model.AiStreamEvent.Saved) saved += e
-                }
-            }
-            assertThat(saved.map { it.conversationId }).containsExactly("s-1", "s-1")
-            assertThat(saved[1].answerId).isEqualTo(saved[0].answerId + 2)
-            // An app that didn't ask gets no such event (it would show it as text).
-            val plain = mutableListOf<shifa.doctor.data.model.AiStreamEvent>()
-            ai.stream(ask.copy(savedEvent = null), morning = true) { plain += it }
-            assertThat(plain.filterIsInstance<shifa.doctor.data.model.AiStreamEvent.Saved>()).isEmpty()
-
-            assertThat(chats.rate(saved[0].answerId, "DOWN", "WRONG", "no").isSuccess).isTrue()
-            assertThat(chats.rename("s-1", "Today").isSuccess).isTrue()
-            assertThat(chats.delete("s-1").isSuccess).isTrue()
-            assertThat(chats.deleteAll().isSuccess).isTrue()
-            assertThat(chats.consent().getOrThrow().decided).isFalse()
-            val answered = chats.setConsent(true, shifa.doctor.data.storage.AppLanguage.English).getOrThrow()
-            assertThat(answered.decided).isTrue()
-            assertThat(answered.allowed).isTrue()
-            assertThat(chats.consent().getOrThrow().allowed).isTrue()
-            assertThat(forwarded).isEmpty()
-        }
-
-    @Test
     fun `the demo AI streams, speaks, briefs and documents visit facts locally`() =
         runTest {
             val repo = shifa.doctor.data.ai.AiRepository({ client })
@@ -1049,44 +1012,6 @@ class DemoBackendTest {
             assertThat(done.committedFacts).hasSize(2)
             assertThat(done.createdTaskIds).hasSize(1)
             assertThat(repo.timeline(11).getOrThrow().facts).hasSize(2)
-            // TWIN-01: the patient twin, every region listed and the two facts that are always relevant.
-            val twin = shifa.doctor.data.twin.TwinRepository({ client }).twin(11).getOrThrow()
-            // TWIN-03: every place of the five views, and a fact that names its side.
-            assertThat(twin.regions).hasSize(45)
-            assertThat(twin.region("THIGH_KNEE_SHIN")?.hasInformation).isTrue()
-            assertThat(twin.entriesOf("THIGH_KNEE_SHIN").single().side).isEqualTo("RIGHT")
-            assertThat(twin.alwaysRelevant.map { it.type }).containsExactly("ALLERGY", "CURRENT_MEDICATION")
-            assertThat(twin.region("TEETH_MOUTH")?.needsAttention).isTrue()
-            // TWIN-02: a briefing for a tooth that has facts; none where nothing is confirmed.
-            val twins = shifa.doctor.data.twin.TwinRepository({ client })
-            val english = shifa.doctor.data.storage.AppLanguage.English
-            assertThat(twins.briefing(11, "TEETH_MOUTH", 46, english).getOrThrow().factCount).isEqualTo(2)
-            assertThat(twins.briefing(11, null, null, english).getOrThrow().briefing).contains("Enalapril")
-            assertThat(twins.briefing(11, "LUNGS", null, english).isFailure).isTrue()
-            // SEVARA-01: a recording without an appointment goes to the patient's in-person demo visit.
-            val consultations = shifa.doctor.data.consultation.ConsultationRepository({ client })
-            val walkIn = consultations.walkIn(12).getOrThrow()
-            assertThat(walkIn.appointmentId).isEqualTo(102)
-            assertThat(walkIn.created).isFalse()
-            assertThat(consultations.toCheck().isSuccess).isTrue()
-            // SEVARA-03: a recording kept without a patient waits with its text, is filed to the patient's demo visit
-            // or deleted, and is gone from the list afterwards.
-            val kept = consultations.keepRecording(byteArrayOf(1, 2, 3), english, "rec-1").getOrThrow()
-            val second = consultations.keepRecording(byteArrayOf(4), english, null).getOrThrow()
-            val waiting = consultations.waitingRecordings().getOrThrow()
-            assertThat(waiting.map { it.id }).containsExactly(second, kept).inOrder()
-            assertThat(waiting.first().transcript).isNull()
-            val opened = consultations.waitingRecording(kept).getOrThrow()
-            assertThat(opened.ready).isTrue()
-            assertThat(opened.transcript).contains("Penicillin")
-            assertThat(opened.canRetry).isFalse()
-            assertThat(consultations.retryRecording(kept).getOrThrow().id).isEqualTo(kept)
-            assertThat(consultations.assignRecording(kept, 12).getOrThrow().appointmentId).isEqualTo(102)
-            assertThat(consultations.toCheck().getOrThrow().map { it.appointmentId }).contains(102L)
-            assertThat(consultations.deleteRecording(second).isSuccess).isTrue()
-            assertThat(consultations.waitingRecordings().getOrThrow()).isEmpty()
-            assertThat(consultations.waitingRecording(kept).exceptionOrNull())
-                .isInstanceOf(shifa.doctor.data.model.ApiException.NotFound::class.java)
             assertThat(repo.visitFacts(101).getOrThrow().keptDrafts).isEmpty()
             // A visit the demo never made answers 404 here; it never reaches the real backend.
             assertThat(

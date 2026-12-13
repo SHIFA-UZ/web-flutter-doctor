@@ -160,10 +160,8 @@ class NotificationsViewModelTest {
         ShellNotice.pending.value = null
     }
 
-    // Up to 10 s, as the other ViewModel tests wait: the calls are answered on the engine's threads, which are slow
-    // while the other test forks run (3 s was too short on CI). Returns at once when met.
     private fun settle(check: () -> Boolean) {
-        repeat(1000) {
+        repeat(300) {
             if (check()) return
             Thread.sleep(10)
         }

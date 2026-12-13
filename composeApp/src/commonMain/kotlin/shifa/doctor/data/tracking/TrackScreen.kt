@@ -43,8 +43,6 @@ enum class TrackScreen(
     Locations("locations"),
     Appointment("appointment"),
     Visit("visit"),
-    VisitRecord("visit_record"),
-    WaitingRecording("waiting_recording"),
     Block("block"),
     PlanDetail("plan_detail"),
     PlanWizard("plan_wizard"),
@@ -75,7 +73,6 @@ enum class TrackScreen(
     PatientDocuments("patient_documents"),
     PatientForms("patient_forms"),
     PatientActivity("patient_activity"),
-    PatientTwin("patient_twin"),
 
     // … the clinic workspace's sections (`ClinicSection`) …
     ClinicOverview("clinic_overview"),
