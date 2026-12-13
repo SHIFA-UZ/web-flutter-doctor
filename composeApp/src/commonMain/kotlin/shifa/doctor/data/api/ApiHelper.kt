@@ -222,12 +222,7 @@ private val ENDPOINT_WORDS =
         "scribe-status", "search", "send", "send-email-otp", "send-forgot-password-otp", "send-login-otp",
         "send-login-sms-otp", "send-test-sms", "service-groups", "services", "settings", "shared", "sms-usage", "speak",
         "start", "status", "stream", "stripe", "subscription", "synthesize", "tasks", "templates", "test-notification",
-        "timeline", "to-check", "token", "top-diagnoses", "transcribe", "transcription-feedback", "treatment-plans",
-        "twin", "twin-briefing", "unread",
-        // INTEL-11: the stored Intelligence chats.
-        "chat-messages", "chats", "rating", "title", "training-consent",
-        // SEVARA-03: the recordings kept without a patient.
-        "assign", "recordings",
+        "timeline", "token", "top-diagnoses", "transcribe", "transcription-feedback", "treatment-plans", "unread",
         "unread-count", "upload-attachment", "upload-recording", "valid-range", "validity-periods", "verify-email-otp",
-        "verify-key", "verify-login-sms-otp", "video", "visit-facts", "visits", "walk-in", "xray",
+        "verify-key", "verify-login-sms-otp", "video", "visit-facts", "visits", "xray",
     )

@@ -55,18 +55,4 @@ class ConsultationModelsTest {
         assertThat(stripScribeTranscript("transcript: only")).isEmpty()
         assertThat(ConsultationNote(1, " ", "S", null, "P").displayText).isEqualTo("S\n\nP")
     }
-
-    @Test
-    fun `the transcript of a scribe note is kept apart for the doctor to open`() {
-        val note =
-            ConsultationNote(
-                1,
-                "SUBJECTIVE:\nPain\n\nTRANSCRIPT:\nDoctor: where?\nPatient: lower left",
-                source = ConsultationNote.AI_DRAFT,
-            )
-        assertThat(note.displayText).isEqualTo("SUBJECTIVE:\nPain")
-        assertThat(note.transcript).isEqualTo("Doctor: where?\nPatient: lower left")
-        assertThat(scribeTranscript("SUBJECTIVE:\nPain")).isNull()
-        assertThat(scribeTranscript("TRANSCRIPT:\n  ")).isNull()
-    }
 }

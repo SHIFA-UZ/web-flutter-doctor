@@ -86,7 +86,6 @@ import shifa.doctor.ui.emailcode.codeBanner
 import shifa.doctor.ui.intelligence.greetingFor
 import shifa.doctor.ui.notifications.NotificationGo
 import shifa.doctor.ui.schedule.dayName
-import shifa.doctor.ui.sevara.SevaraCard
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaDimens
 import shifa.doctor.ui.theme.ShifaFontSize
@@ -131,12 +130,6 @@ class HomeActions(
     val seePlans: () -> Unit = {},
     // HOME-04: a notification's or a follow-up's target.
     val openNotification: (NotificationGo) -> Unit = {},
-    // SEVARA-01: a visit Sevara recorded, by its id (the notes and the facts to check are in it).
-    val openVisit: (Long) -> Unit = {},
-    // CHECK-01: a visit whose facts wait for the doctor's check, on its record page.
-    val openCheck: (Long) -> Unit = {},
-    // SEVARA-03: a recording that waits for its patient, on its page.
-    val openRecording: (Long) -> Unit = {},
 )
 
 /** What Home shows from the shell: the doctor, and the counts the shell keeps (02 §1.3–1.4). */
@@ -261,7 +254,6 @@ fun HomeScreen(
                     all = actions.notifications,
                     retry = { attention.refresh(withTasks = shell.showFollowUps, force = true) },
                 )
-            SevaraCard(actions.openVisit, actions.openCheck, actions.openRecording)
             AttentionCard(inbox, clock, inboxActions)
             ActivityCard(inbox, clock, inboxActions)
         },

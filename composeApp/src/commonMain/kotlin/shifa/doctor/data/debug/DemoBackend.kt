@@ -152,9 +152,6 @@ class DemoBackend(
     private val planPayments = mutableListOf<JsonObject>()
     private var visitDrafts = mapOf(DEMO_DRAFT_ID to 101L)
 
-    // SEVARA-03: the recordings kept without a patient in this session, each with the moment it was made.
-    private var waitingRecordings = listOf<Pair<Long, String>>()
-
     /** The visit's manual note replaced (the backend keeps one per visit and updates it), else added. */
     private fun upsertManualNote(
         visit: Long,
@@ -194,10 +191,6 @@ class DemoBackend(
     private val ai = DemoAi()
     private val clinic = DemoClinic()
     private var lastAiDraft = 0
-
-    // INTEL-11: the ids the demo "stores" answers under, and the training consent (none until the doctor answers).
-    private var lastChatMessage = 9000L
-    private var trainingConsent: Boolean? = null
 
     private var services: List<JsonElement> = apiJson.parseToJsonElement(DEMO_SERVICES).jsonArray.toList()
 
@@ -518,10 +511,6 @@ class DemoBackend(
                 ok(saved)
             }
             get && path.matches(Regex("patients/\\d+/appointments")) -> ok(JsonArray(emptyList()))
-            get && path.matches(Regex("patients/\\d+/twin")) -> ok(DemoTwin.twin(path.split('/')[1].toLong()))
-            // TWIN-02: a fixed briefing for any scope that has a confirmed demo fact, 400 otherwise (as the backend).
-            request.method == HttpMethod.Post && path.matches(Regex("ai/twin-briefing/\\d+")) ->
-                DemoTwin.briefing(body)?.let { ok(it) } ?: fail(HttpStatusCode.BadRequest, "VALIDATION")
             get && path.matches(Regex("clinics/\\d+/patients/\\d+/appointments")) -> ok(JsonArray(emptyList()))
             // Documents (DOCS-01): a shared blood test anyone can open, and the patient's own ECG, locked (404 to download).
             get && path.matches(Regex("patients/\\d+/documents")) ->
@@ -698,63 +687,6 @@ class DemoBackend(
                 } else {
                     visitDrafts = visitDrafts + ("demo-scribe-$visit" to visit)
                     Reply(HttpStatusCode.Accepted, """{"message":"Recording uploaded","jobId":"demo"}""")
-                }
-            }
-            // SEVARA-01: a recording without an appointment goes to the patient's in-person demo visit (else the first
-            // one); the visits to check are the demo visits that got a recording in this session.
-            request.method == HttpMethod.Post && path == Endpoints.WALK_IN_VISIT -> {
-                val patient =
-                    runCatching {
-                        apiJson.parseToJsonElement(body).jsonObject["patientId"]?.jsonPrimitive?.longOrNull
-                    }.getOrNull()
-                demoWalkIn(patient)?.let { ok(it) } ?: fail(HttpStatusCode.NotFound, "NOT_FOUND")
-            }
-            get && path == Endpoints.VISITS_TO_CHECK -> ok(demoToCheck())
-            // SEVARA-03: a recording kept without a patient is "written down" at once (a fixed text) and waits in
-            // memory until it is filed (to the patient's demo visit, as a walk-in is) or deleted.
-            request.method == HttpMethod.Post && path == Endpoints.WAITING_RECORDINGS -> {
-                val id = (waitingRecordings.maxOfOrNull { it.first } ?: 0L) + 1
-                waitingRecordings = waitingRecordings + (id to currentInstant().toString())
-                Reply(HttpStatusCode.Accepted, """{"id":$id}""")
-            }
-            get && path == Endpoints.WAITING_RECORDINGS ->
-                ok(JsonArray(waitingRecordings.reversed().map { (id, at) -> demoWaitingRecording(id, at, false) }))
-            get && path.matches(Regex("consultations/recordings/\\d+")) ->
-                waitingRecordings
-                    .firstOrNull { it.first == path.substringAfterLast('/').toLong() }
-                    ?.let { (id, at) -> ok(demoWaitingRecording(id, at, true)) }
-                    ?: fail(HttpStatusCode.NotFound, "NOT_FOUND")
-            request.method == HttpMethod.Post && path.matches(Regex("consultations/recordings/\\d+/assign")) -> {
-                val id = path.split('/')[2].toLong()
-                val patient =
-                    runCatching {
-                        apiJson.parseToJsonElement(body).jsonObject["patientId"]?.jsonPrimitive?.longOrNull
-                    }.getOrNull()
-                val visit = demoWalkIn(patient)
-                if (visit == null || waitingRecordings.none { it.first == id }) {
-                    fail(HttpStatusCode.NotFound, "NOT_FOUND")
-                } else {
-                    waitingRecordings = waitingRecordings.filterNot { it.first == id }
-                    // Its notes are "written" at once: the visit has a scribe draft and shows under "To check".
-                    visit["appointmentId"]?.jsonPrimitive?.longOrNull?.let {
-                        visitDrafts = visitDrafts + ("demo-scribe-$it" to it)
-                    }
-                    ok(visit)
-                }
-            }
-            // "Try again": the demo's recordings are always written down, so this only answers with the recording.
-            request.method == HttpMethod.Post && path.matches(Regex("consultations/recordings/\\d+/retry")) ->
-                waitingRecordings
-                    .firstOrNull { it.first == path.split('/')[2].toLong() }
-                    ?.let { (id, at) -> ok(demoWaitingRecording(id, at, true)) }
-                    ?: fail(HttpStatusCode.NotFound, "NOT_FOUND")
-            request.method == HttpMethod.Delete && path.matches(Regex("consultations/recordings/\\d+")) -> {
-                val id = path.substringAfterLast('/').toLong()
-                if (waitingRecordings.none { it.first == id }) {
-                    fail(HttpStatusCode.NotFound, "NOT_FOUND")
-                } else {
-                    waitingRecordings = waitingRecordings.filterNot { it.first == id }
-                    Reply(HttpStatusCode.NoContent, "")
                 }
             }
             // Speech to text (AI-05): a fixed sentence for any recording; reports are taken and dropped.
@@ -991,33 +923,11 @@ class DemoBackend(
                 runCatching { apiJson.parseToJsonElement(body).jsonObject["consultationId"]?.jsonPrimitive?.longOrNull }
                     .getOrNull()
                     ?.let { visit -> if (draft != null) visitDrafts = visitDrafts + (draft to visit) }
-                // A question and its answer take two ids, as on the backend.
-                lastChatMessage += 2
                 Reply(
                     HttpStatusCode.OK,
                     "",
-                    ai.stream(body, morning, draft, aiSchedule(), lastChatMessage).encodeToByteArray(),
+                    ai.stream(body, morning, draft, aiSchedule()).encodeToByteArray(),
                     "text/event-stream",
-                )
-            }
-            // INTEL-11: the stored chats. The demo keeps none: a rating, a rename and a delete are simply taken.
-            request.method == HttpMethod.Put &&
-                (path.matches(Regex("ai/chat-messages/\\d+/rating")) || path.matches(Regex("ai/chats/[^/]+/title"))) ->
-                ok(JsonObject(emptyMap()))
-            request.method == HttpMethod.Delete &&
-                (path == Endpoints.AI_CHATS || path.matches(Regex("ai/chats/[^/]+"))) ->
-                Reply(HttpStatusCode.NoContent, "")
-            path == Endpoints.AI_TRAINING_CONSENT && (get || request.method == HttpMethod.Put) -> {
-                if (!get) {
-                    trainingConsent =
-                        runCatching { apiJson.parseToJsonElement(body).jsonObject["allowed"]?.jsonPrimitive?.content }
-                            .getOrNull() == "true"
-                }
-                ok(
-                    buildJsonObject {
-                        put("decided", trainingConsent != null)
-                        put("allowed", trainingConsent == true)
-                    },
                 )
             }
             request.method == HttpMethod.Post && path == Endpoints.AI_SPEAK ->
@@ -1739,60 +1649,6 @@ class DemoBackend(
 
     private fun demoPatientOf(visit: Long) = demoAppointment(visit, null)?.get("patientId")?.jsonPrimitive?.longOrNull
 
-    /** The demo visits of today and the next two days (one of them is a busy day), as the calendar lists them. */
-    private fun demoVisits(): List<JsonObject> {
-        val zone = kotlinx.datetime.TimeZone.of("Asia/Tashkent")
-        val today = currentInstant().toLocalDateTime(zone).date
-        return (0..2)
-            .map { today.plus(it, kotlinx.datetime.DateTimeUnit.DAY) }
-            .flatMap { demoCalendar(it.toString()) }
-            .map { it.jsonObject }
-            .filter { it["appointmentId"] != null }
-    }
-
-    private fun demoWalkIn(patientId: Long?): JsonObject? {
-        val inPerson = demoVisits().filter { it["location"]?.jsonPrimitive?.contentOrNull != "Video Consultation" }
-        val visit =
-            inPerson.firstOrNull { it["patientId"]?.jsonPrimitive?.longOrNull == patientId }
-                ?: inPerson.firstOrNull()
-                ?: return null
-        return buildJsonObject {
-            put("appointmentId", visit.getValue("appointmentId"))
-            put("created", JsonPrimitive(false))
-            put("startAt", visit.getValue("startAt"))
-        }
-    }
-
-    /** SEVARA-03: a waiting recording as the backend lists it; its transcript only when one is opened ([full]). */
-    private fun demoWaitingRecording(
-        id: Long,
-        recordedAt: String,
-        full: Boolean,
-    ): JsonObject =
-        buildJsonObject {
-            put("id", JsonPrimitive(id))
-            put("recordedAt", JsonPrimitive(recordedAt))
-            put("status", JsonPrimitive("READY"))
-            put("durationSeconds", JsonPrimitive(DEMO_WAITING_SECONDS))
-            put("preview", JsonPrimitive(DEMO_WAITING_TRANSCRIPT.take(DEMO_WAITING_PREVIEW)))
-            put("canRetry", JsonPrimitive(false))
-            if (full) put("transcript", JsonPrimitive(DEMO_WAITING_TRANSCRIPT))
-        }
-
-    private fun demoToCheck(): JsonArray =
-        JsonArray(
-            demoVisits()
-                .filter { "demo-scribe-${it["appointmentId"]?.jsonPrimitive?.contentOrNull}" in visitDrafts }
-                .map { visit ->
-                    buildJsonObject {
-                        listOf("appointmentId", "patientId", "patientName", "startAt").forEach { key ->
-                            visit[key]?.let { put(key, it) }
-                        }
-                        put("factCount", JsonPrimitive(2))
-                    }
-                },
-        )
-
     /** Today's demo visits as the morning `schedule` card lists them (practice time, "HH:mm"). */
     private fun aiSchedule(): JsonArray {
         val zone = kotlinx.datetime.TimeZone.of("Asia/Tashkent")
@@ -2371,11 +2227,3 @@ private const val PDF_A4_WIDTH = 595f
 private const val PDF_A4_HEIGHT = 842f
 private const val PDF_MARGIN = 56f
 private const val PDF_TITLE = 18f
-
-// SEVARA-03: what every recording kept without a patient "says" in the demo.
-private const val DEMO_WAITING_TRANSCRIPT =
-    "Doctor: What brings you in today? Patient: The lower left molar has hurt for three days, mostly when I chew. " +
-        "Doctor: Any allergies? Patient: Penicillin. Doctor: Tooth 36 has a deep cavity. We clean it and place a " +
-        "filling today. Take ibuprofen 400 mg twice a day for three days if it hurts."
-private const val DEMO_WAITING_SECONDS = 95
-private const val DEMO_WAITING_PREVIEW = 80

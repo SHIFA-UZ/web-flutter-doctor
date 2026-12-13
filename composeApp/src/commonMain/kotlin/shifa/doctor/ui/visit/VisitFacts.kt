@@ -54,8 +54,6 @@ import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.documentEverything
 import shifa.doctor.generated.resources.documenting
 import shifa.doctor.generated.resources.droppedFacts
-import shifa.doctor.generated.resources.factTypeAllergy
-import shifa.doctor.generated.resources.factTypeCurrentMedication
 import shifa.doctor.generated.resources.factTypeDiagnosis
 import shifa.doctor.generated.resources.factTypeMedication
 import shifa.doctor.generated.resources.factTypeSymptom
@@ -72,7 +70,6 @@ import shifa.doctor.generated.resources.notesSaveFailed
 import shifa.doctor.generated.resources.refresh
 import shifa.doctor.generated.resources.visitFactCards
 import shifa.doctor.generated.resources.visitFactCardsHint
-import shifa.doctor.generated.resources.visitFactCardsInPerson
 import shifa.doctor.generated.resources.visitFactsCommitted
 import shifa.doctor.generated.resources.visitFactsCommittedWithTasks
 import shifa.doctor.generated.resources.visitFactsDocumentFailed
@@ -239,8 +236,6 @@ fun VisitFactsPanel(
     scribing: Boolean,
     flushNotes: suspend () -> Boolean,
     notesAppended: (String) -> Unit,
-    // The visit was recorded in the room, not in a video call: the title says "conversation", not "call".
-    inPerson: Boolean = false,
     viewModel: VisitFactsViewModel =
         viewModel(key = "visit-facts-$appointmentId") { VisitFactsViewModel(appointmentId) },
 ) {
@@ -262,7 +257,6 @@ fun VisitFactsPanel(
     VisitFactsCard(
         state,
         VisitFactsActions(viewModel::load, viewModel::toggle) { viewModel.document(flushNotes, notesAppended) },
-        inPerson,
     )
 }
 
@@ -274,7 +268,6 @@ private val SCRIBE_POLL = 10.seconds
 internal fun VisitFactsCard(
     state: VisitFactsUiState,
     actions: VisitFactsActions,
-    inPerson: Boolean = false,
 ) {
     if (state.empty || (state.facts == null && state.loadError == null && !state.loading)) return
     Column(
@@ -287,7 +280,7 @@ internal fun VisitFactsCard(
         ) {
             Icon(painterResource(Res.drawable.ic_sparkles_18), null, tint = ShifaColors.Text.BrandStrong)
             Text(
-                tr(if (inPerson) Res.string.visitFactCardsInPerson else Res.string.visitFactCards),
+                tr(Res.string.visitFactCards),
                 Modifier.weight(1f),
                 style = ShifaTextStyles.contextName(),
                 color = ShifaColors.Text.Primary,
@@ -468,7 +461,4 @@ private val FACT_TYPES: Map<String, StringResource> =
         "DIAGNOSIS" to Res.string.factTypeDiagnosis,
         "THERAPY" to Res.string.factTypeTherapy,
         "MEDICATION" to Res.string.factTypeMedication,
-        // The longitudinal facts: they describe the patient, not one visit.
-        "ALLERGY" to Res.string.factTypeAllergy,
-        "CURRENT_MEDICATION" to Res.string.factTypeCurrentMedication,
     )

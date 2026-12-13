@@ -169,21 +169,6 @@ sealed interface ShellRoute {
         val opened: Long,
     ) : ShellRoute
 
-    /** A finished visit to read (VISIT-REC-01): its notes, facts and transcript; [opened] as for [Appointment]. */
-    data class VisitRecord(
-        val appointmentId: Long,
-        val opened: Long,
-    ) : ShellRoute
-
-    /**
-     * A recording that waits for its patient (SEVARA-03): its transcript, "Choose the patient" and delete; [opened]
-     * as for [Appointment].
-     */
-    data class WaitingRecording(
-        val recordingId: Long,
-        val opened: Long,
-    ) : ShellRoute
-
     /** Calendar → a blocked row's panel (CAL-8); [opened] as for [Appointment]. */
     data class Block(
         val entry: CalendarEntry.Blocked,
@@ -365,8 +350,6 @@ fun shellScreen(s: ShellUiState): TrackScreen? {
         ShellRoute.Reports -> TrackScreen.Reports
         is ShellRoute.Appointment -> TrackScreen.Appointment
         is ShellRoute.Visit -> TrackScreen.Visit
-        is ShellRoute.VisitRecord -> TrackScreen.VisitRecord
-        is ShellRoute.WaitingRecording -> TrackScreen.WaitingRecording
         is ShellRoute.Block -> TrackScreen.Block
         is ShellRoute.PlanDetail -> TrackScreen.PlanDetail
         is ShellRoute.PlanWizard -> TrackScreen.PlanWizard

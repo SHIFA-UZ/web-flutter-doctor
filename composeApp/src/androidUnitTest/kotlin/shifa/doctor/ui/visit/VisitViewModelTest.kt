@@ -365,44 +365,10 @@ class VisitViewModelTest {
         assertThat(classToTest.state.value.awaitingScribe).isFalse()
         uploadStatus = HttpStatusCode.Accepted
         classToTest.retryScribe()
-        // The retry sets "awaiting" first and its banner last, on another thread: wait for the banner, not for the
-        // first sign of it.
-        settle { classToTest.state.value.awaitingScribe && classToTest.state.value.banner != null }
+        settle { classToTest.state.value.awaitingScribe }
         assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.aiNotesUploaded)
         assertThat(classToTest.state.value.scribeRetry).isFalse()
         assertThat(calls.count { it.startsWith("POST consultations/upload-recording") }).isEqualTo(2)
-    }
-
-    @Test
-    fun `after a recording, the scribe's note is waited for and its sections fill the empty SOAP fields`() {
-        val classToTest = opened()
-        settle { classToTest.notes.state.value.notes != null }
-        classToTest.notes.edit { it.copy(plan = "Review in a week") }
-        // The scribe has finished by the time its status is asked (scribePending is false).
-        notesList =
-            """[{"id":2,"body":"SUBJECTIVE:\nToothache\n\nOBJECTIVE:\nDeep caries on 46\n\nPLAN:\nFilling\n\nTRANSCRIPT:\nDoctor: open wide","source":"AI_DRAFT"}]"""
-        runBlocking { classToTest.uploadScribe(byteArrayOf(1, 2, 3), "rec-1") }
-        settle { classToTest.notes.state.value.aiFilled }
-        val text = classToTest.notes.state.value.text
-        assertThat(text.subjective).isEqualTo("Toothache")
-        assertThat(text.objective).isEqualTo("Deep caries on 46")
-        assertThat(text.assessment).isEmpty()
-        assertThat(text.plan).isEqualTo("Review in a week")
-        settle { !classToTest.state.value.scribeWriting }
-        assertThat(classToTest.state.value.scribeWriting).isFalse()
-    }
-
-    @Test
-    fun `while the scribe is still writing, the screen is told, and End stops the wait`() {
-        scribePending = true
-        completeBody = """{"status":"COMPLETED","scribePending":true}"""
-        val classToTest = opened()
-        runBlocking { classToTest.uploadScribe(byteArrayOf(1, 2, 3), "rec-1") }
-        assertThat(classToTest.state.value.scribeWriting).isTrue()
-        classToTest.end()
-        settle { classToTest.state.value.end.at == EndStep.Scribe }
-        assertThat(classToTest.state.value.scribeWriting).isFalse()
-        skipScribeAndEnd(classToTest)
     }
 
     @Test
@@ -441,18 +407,6 @@ class VisitViewModelTest {
 
     private fun ended(classToTest: VisitViewModel) =
         settle {
-            !classToTest.state.value.end.running && classToTest.state.value.end.at == null
-        }
-
-    /**
-     * "Continue without waiting" at the scribe step, through to the end. The view model shows the step a moment
-     * before its wait can be skipped (it publishes the step, then starts the wait), and this test runs on another
-     * thread: a skip sent in between is lost and the wait never ends. So the skip is sent until the end has run
-     * through; once the wait is over it does nothing.
-     */
-    private fun skipScribeAndEnd(classToTest: VisitViewModel) =
-        settle {
-            classToTest.skipScribe()
             !classToTest.state.value.end.running && classToTest.state.value.end.at == null
         }
 
@@ -679,7 +633,8 @@ class VisitViewModelTest {
         settle { classToTest.state.value.end.at == EndStep.Scribe }
         assertThat(classToTest.state.value.end.steps).contains(EndStep.Scribe)
         assertThat(calls.any { it.contains("awaitingScribe") }).isTrue()
-        skipScribeAndEnd(classToTest)
+        classToTest.skipScribe()
+        ended(classToTest)
         assertThat(classToTest.state.value.end.done).isTrue()
         assertThat(classToTest.state.value.end.noSummary).isEqualTo(Res.string.aiDocumentationWillAppearShortly)
     }
@@ -693,7 +648,8 @@ class VisitViewModelTest {
         classToTest.notes.edit { it.copy(free = "Pain") }
         classToTest.end()
         settle { classToTest.state.value.end.at == EndStep.Scribe }
-        skipScribeAndEnd(classToTest)
+        classToTest.skipScribe()
+        ended(classToTest)
         assertThat(classToTest.state.value.end.done).isTrue()
         assertThat(classToTest.state.value.end.summary).isNotNull()
         assertThat(classToTest.state.value.end.aiLater).isTrue()
@@ -826,11 +782,11 @@ class VisitViewModelTest {
         runBlocking { classToTest.uploadScribe(byteArrayOf(1, 2, 3), "rec-1") }
         uploadStatus = HttpStatusCode.Accepted
         classToTest.retryScribe()
-        // Until the retry has run through (its banner comes last): End must not start in the middle of it.
-        settle { classToTest.state.value.awaitingScribe && classToTest.state.value.banner != null }
+        settle { classToTest.state.value.awaitingScribe }
         classToTest.end()
         settle { classToTest.state.value.end.at == EndStep.Scribe }
-        skipScribeAndEnd(classToTest)
+        classToTest.skipScribe()
+        ended(classToTest)
         assertThat(tracker.events).containsAtLeast(
             VisitEvents.ScribeBlocked("rate_limited"),
             VisitEvents.ScribeUploaded(isRetry = true),
