@@ -769,10 +769,10 @@ BE-44 is decided, the AI's notes on a completed visit need the same rule.
 | `POST /schedule/book`: `serviceId`, `catalogItemId`; the answer's service fields | BE-W11 | Built on `feature/finances-approvals`, not yet merged or deployed |
 | The clinic stored on every online payment (D12) | BE-R1 | Built on `feature/finances-approvals`, not yet merged or deployed |
 | The shared read model (refund table, provider registry, security rules) | BE-R2 | Built on `feature/finances-approvals`, not yet merged or deployed |
-| `GET …/finance/payment-history`, `GET …/payment-history/{ref}` | BE-R3 | Being built for `feature/finances-approvals` (not on the branch yet) |
-| `GET …/finance/insights` | BE-R4 | Being built for `feature/finances-approvals` (not on the branch yet) |
-| `POST …/payment-history/{ref}/refunds` (clinic route) | BE-R5 | Being built for `feature/finances-approvals` (not on the branch yet) |
-| Patient routes (`/patients/me/payments/**`) and the refund notification | BE-R6, BE-R7 | Being built for `feature/finances-approvals` (not on the branch yet); the doctor app does not call them |
+| `GET …/finance/payment-history`, `GET …/payment-history/{ref}` | BE-R3 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `GET …/finance/insights` | BE-R4 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `POST …/payment-history/{ref}/refunds` (clinic route) | BE-R5 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| Patient routes (`/patients/me/payments/**`) and the refund notification | BE-R6, BE-R7 | Built on `feature/finances-approvals`, not yet merged or deployed; the doctor app does not call them |
 | Refund back to the card, the provider's own receipt for app payments | BE-R8 and later | Not built in this run |
 
 **Release order:** the backend's `fix/finance-write-safety`, then its `feature/finances-approvals`, on production
@@ -806,7 +806,7 @@ settled service.
 
 **Needed by:** Insights (finance plan O24; backend open point O19 of `exec/backend-read.md`).
 
-**Now (BE-R4, being built):** `toApprove.count` counts every doctor (it is the Approvals badge), while
+**Now (BE-R4, built on `feature/finances-approvals`):** `toApprove.count` counts every doctor (it is the Approvals badge), while
 `toApprove.totals` follows the `doctorId` filter. With a doctor chosen the two can differ.
 
 **Change:** none planned (accepted). If one figure is wanted, a `count` that follows the filter, or a second field.
