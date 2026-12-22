@@ -2982,5 +2982,11 @@
   "uploadedByDoctor": "Shifokor yuklagan",
   "visitBriefingNoBriefing": "Bu tashrif uchun AI xulosasi yo'q.",
   "codeNotReceivedEmail": "Kod kelmadimi? Kiritilgan emailni tekshiring.",
-  "codeNotReceivedPhone": "Kod kelmadimi? Kiritilgan telefon raqamini yoki hisobingizdagi emailni tekshiring."
+  "codeNotReceivedPhone": "Kod kelmadimi? Kiritilgan telefon raqamini yoki hisobingizdagi emailni tekshiring.",
+  "clinicFinancePayFullConfirm": "{{amount}}, {{patient}}, {{method}}. To'lov darhol saqlanadi.",
+  "paymentStillProcessing": "To'lov hali saqlanmoqda. Biroz kutib qayta urining yoki yopib, avval to'lovni tekshiring.",
+  "paymentOutcomeUnknown": "To'lov o'tgan-o'tmaganini tekshirib bo'lmadi. Qayta urining yoki yopib, avval to'lovni tekshiring.",
+  "paymentOverOutstanding": "Bu qarzdorlik summasidan ko'p.",
+  "paymentRecordAnyway": "Baribir qayd etish",
+  "appointmentPlanTotalsStale": "Summalarni yangilab bo'lmadi. Oxirgi to'lov hisobga olinmagan bo'lishi mumkin."
 }

@@ -51,8 +51,9 @@ data class PlanSummaryLine(
 data class VisitSummaryPlan(
     val title: String,
     val totalMinor: Long,
-    val paidMinor: Long,
-    val owedMinor: Long,
+    // Null when the plan couldn't be read after the visit's payment: that line is left out, never guessed.
+    val paidMinor: Long?,
+    val owedMinor: Long?,
     val currency: String,
     val lines: List<PlanSummaryLine>,
     // The amount and the method's label.
@@ -208,8 +209,8 @@ class VisitSummaryPdf(
             sectionHeader(l.plan)
             paragraph(p.title, bold = true)
             paragraph("${l.planTotal}: ${Money.format(p.totalMinor, p.currency)}")
-            paragraph("${l.planPaid}: ${Money.format(p.paidMinor, p.currency)}")
-            paragraph("${l.planOutstanding}: ${Money.format(p.owedMinor, p.currency)}")
+            p.paidMinor?.let { paragraph("${l.planPaid}: ${Money.format(it, p.currency)}") }
+            p.owedMinor?.let { paragraph("${l.planOutstanding}: ${Money.format(it, p.currency)}") }
             if (p.lines.isNotEmpty()) {
                 y += 4
                 paragraph(l.doneThisVisit, bold = true)

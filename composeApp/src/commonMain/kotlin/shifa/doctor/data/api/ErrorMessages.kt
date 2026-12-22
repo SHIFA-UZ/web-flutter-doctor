@@ -8,6 +8,9 @@ import shifa.doctor.generated.resources.doctorAccountExists
 import shifa.doctor.generated.resources.maintenanceBody
 import shifa.doctor.generated.resources.networkError
 import shifa.doctor.generated.resources.noShowNotAllowed
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
+import shifa.doctor.generated.resources.paymentOverOutstanding
+import shifa.doctor.generated.resources.paymentStillProcessing
 import shifa.doctor.generated.resources.registrationOwnershipRequired
 import shifa.doctor.generated.resources.sessionExpiredBanner
 import shifa.doctor.generated.resources.somethingWentWrong
@@ -28,6 +31,29 @@ fun Throwable.toUserMessage(fallback: StringResource? = null): StringResource {
     return fallback ?: Res.string.somethingWentWrong
 }
 
+/**
+ * A money write that ends its action: refused for sure, so its key is dropped. A 429 does not: the rate limit can
+ * answer before the idempotency filter has looked at the key, so an earlier send of it may still be saved.
+ */
+val Throwable.refusedForSure: Boolean get() = !maybeSaved && this !is ApiException.RateLimit
+
+/** A sheet's "outcome unknown" after this failure: a lost answer sets it, a 429 keeps [was], a refusal ends it. */
+fun Throwable.unsure(was: Boolean): Boolean = maybeSaved || (was && !refusedForSure)
+
+/** 409 `PAYMENT_EXCEEDS_OUTSTANDING` (BE-W1): more than the plan's outstanding; asked about, then sent as allowed. */
+val Throwable.overOutstanding: Boolean get() = (this as? ApiException)?.code == "PAYMENT_EXCEEDS_OUTSTANDING"
+
+/**
+ * The failure text of a money write (a payment, a confirmation, a refund): after a lost answer the money may have
+ * moved, so it never says "failed" ([maybeSaved]); "still being saved" keeps its own text.
+ */
+fun Throwable.toMoneyWriteMessage(fallback: StringResource): StringResource =
+    if (maybeSaved && (this as? ApiException)?.code != "IDEMPOTENCY_IN_PROGRESS") {
+        Res.string.paymentOutcomeUnknown
+    } else {
+        toUserMessage(fallback)
+    }
+
 private val CODE_MESSAGES: Map<String, StringResource> =
     mapOf(
         "RATE_LIMITED" to Res.string.tooManyRequests,
@@ -43,6 +69,9 @@ private val CODE_MESSAGES: Map<String, StringResource> =
         "EMAIL_OTP_EXPIRED" to Res.string.wrongOrExpiredCodeBackToCode,
         // BE-10: a visit outside its no-show window (from its start to a day after its end) or not confirmed.
         "NO_SHOW_NOT_ALLOWED" to Res.string.noShowNotAllowed,
+        // Money writes (BE-W1): the first send of a key still running; an amount above the plan's outstanding.
+        "IDEMPOTENCY_IN_PROGRESS" to Res.string.paymentStillProcessing,
+        "PAYMENT_EXCEEDS_OUTSTANDING" to Res.string.paymentOverOutstanding,
     )
 
 /**

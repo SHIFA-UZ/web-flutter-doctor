@@ -13,9 +13,14 @@ import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 import org.jetbrains.compose.resources.StringResource
+import shifa.doctor.data.api.IdempotencyKeys
+import shifa.doctor.data.api.overOutstanding
+import shifa.doctor.data.api.refusedForSure
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toFailureReason
+import shifa.doctor.data.api.toMoneyWriteMessage
 import shifa.doctor.data.api.toUserMessage
+import shifa.doctor.data.api.unsure
 import shifa.doctor.data.clinics.ClinicsRepository
 import shifa.doctor.data.clinics.clinicsRepository
 import shifa.doctor.data.finance.FinanceMonth
@@ -75,9 +80,22 @@ data class PaySheet(
     val tried: Boolean = false,
     val busy: Boolean = false,
     val error: CodeBanner? = null,
+    // The answer was lost (the payment may be saved): fields locked, only Retry (same key) and Close.
+    val unsure: Boolean = false,
+    // Refused as more than the outstanding: the next send is "Record anyway" (`allowOverpayment = true`).
+    val over: Boolean = false,
 ) {
     val minor: Long? get() = Money.parse(amount, row.currency)?.takeIf { it > 0 }
 }
+
+/** "Pay full" asked before it is sent: the visit's remaining amount by [method]. */
+data class FullPay(
+    val row: LedgerRow,
+    val method: PayMethod,
+    val busy: Boolean = false,
+    val unsure: Boolean = false,
+    val error: CodeBanner? = null,
+)
 
 /** "Mark paid" for an installment: the method and a memo (quirk 8: Flutter always sent CASH and no memo). */
 data class MarkPaidSheet(
@@ -86,6 +104,7 @@ data class MarkPaidSheet(
     val memo: String = "",
     val busy: Boolean = false,
     val error: CodeBanner? = null,
+    val unsure: Boolean = false,
 )
 
 /** The board's "record" sheet: patient (searched in the clinic), type, total, due date, notes. */
@@ -162,6 +181,9 @@ data class ClinicFinanceUiState(
     val info: InfoSheet? = null,
     val busy: Boolean = false,
     val banner: CodeBanner? = null,
+    val confirmFull: FullPay? = null,
+    // A payment sheet closed after a lost answer: the view whose rows must be read again before any money action.
+    val unverified: FinanceView? = null,
 ) {
     /** Whether the open view has anything to show: a failed first read gets the error card, a failed refresh a banner. */
     val viewLoaded: Boolean
@@ -261,6 +283,9 @@ class ClinicFinanceViewModel(
     private var loading: Job? = null
     private var patientSearch: Job? = null
 
+    // The open money action's key (one sheet or dialog at a time: pay, pay full, mark paid).
+    private val keys = IdempotencyKeys()
+
     init {
         viewModelScope.launch {
             clinics.members(clinic.clinicId).onSuccess { m -> _state.update { it.copy(members = m) } }
@@ -347,6 +372,7 @@ class ClinicFinanceViewModel(
                                     e ->
                                 failure(e, Res.string.clinicFinanceLoadFailed)
                             },
+                        unverified = it.unverified.takeUnless { v -> failure == null && v == s.view },
                     )
                 }
                 if (s.view == FinanceView.Dashboard && failure == null) loadDrill()
@@ -510,52 +536,101 @@ class ClinicFinanceViewModel(
 
     // --- Desk payment on a visit (09 §3.5) ---
 
-    fun payMenu(row: LedgerRow?) = _state.update { it.copy(payMenu = row) }
+    fun payMenu(row: LedgerRow?) =
+        _state.update { if (row != null && it.unverified != null) it else it.copy(payMenu = row) }
 
-    /** "Paid by cash / card / transfer / other": the visit's remaining amount at once. */
+    /** "Paid by cash / card / transfer / other": asks first ([confirmFull] sends the visit's remaining amount). */
     fun payFull(
         row: LedgerRow,
         method: PayMethod,
-    ) {
-        _state.update { it.copy(payMenu = null) }
-        record("ledger_full", row, row.remainingMinor, method, null) { e -> _state.update { it.copy(banner = e) } }
+    ) = _state.update { if (it.unverified != null) it else it.copy(payMenu = null, confirmFull = FullPay(row, method)) }
+
+    fun confirmFull() {
+        val full = _state.value.confirmFull ?: return
+        if (full.busy || _state.value.busy || _state.value.unverified != null) return
+        _state.update { it.copy(confirmFull = full.copy(busy = true, error = null)) }
+        record("ledger_full", full.row, full.row.remainingMinor, full.method, null, allowOver = false) { e, banner ->
+            if (!e.refusedForSure) {
+                // The answer was lost (or a 429 came after a lost one): Retry with the same key, or Close.
+                _state.update { s ->
+                    s.copy(
+                        confirmFull =
+                            s.confirmFull?.let { it.copy(busy = false, unsure = e.unsure(it.unsure), error = banner) },
+                    )
+                }
+            } else {
+                // Refused for sure (a stale row, for one): nothing was saved; the list is read again.
+                _state.update { it.copy(confirmFull = null, banner = banner) }
+                load()
+            }
+        }
+    }
+
+    fun cancelFull() {
+        val full = _state.value.confirmFull ?: return
+        if (full.busy) return
+        keys.done()
+        _state.update { it.copy(confirmFull = null, unverified = if (full.unsure) it.view else it.unverified) }
+        if (full.unsure) load()
     }
 
     fun openCustomPay(row: LedgerRow) =
         _state.update {
-            it.copy(payMenu = null, pay = PaySheet(row, priceText(row.remainingMinor, row.currency)))
+            if (it.unverified != null) {
+                it
+            } else {
+                it.copy(payMenu = null, pay = PaySheet(row, priceText(row.remainingMinor, row.currency)))
+            }
         }
 
+    /** Locked while sending or after a lost answer; a changed amount is asked about again (`over` off). */
     fun editPay(change: (PaySheet) -> PaySheet) =
         _state.update { s ->
-            s.copy(
-                pay =
-                    s.pay?.let {
-                        change(it).copy(error = null)
-                    },
-            )
+            val sheet = s.pay?.takeUnless { it.busy || it.unsure } ?: return@update s
+            val next = change(sheet)
+            s.copy(pay = next.copy(error = null, over = sheet.over && next.amount == sheet.amount))
         }
 
-    fun closePay() = _state.update { if (it.pay?.busy == true) it else it.copy(pay = null) }
+    fun closePay() {
+        val sheet = _state.value.pay ?: return
+        if (sheet.busy) return
+        keys.done()
+        _state.update { it.copy(pay = null, unverified = if (sheet.unsure) it.view else it.unverified) }
+        if (sheet.unsure) load()
+    }
 
     fun savePay() {
         val sheet = _state.value.pay ?: return
         // Another action still running: the sheet must not start its spinner for a payment that won't be sent.
-        if (sheet.busy || _state.value.busy) return
+        if (sheet.busy || _state.value.busy || _state.value.unverified != null) return
         val amount = sheet.minor ?: return _state.update { it.copy(pay = sheet.copy(tried = true)) }
         _state.update { it.copy(pay = sheet.copy(tried = true, busy = true)) }
-        record("ledger_custom", sheet.row, amount, sheet.method, sheet.memo.trim().ifEmpty { null }) { e ->
-            _state.update { s -> s.copy(pay = s.pay?.copy(busy = false, error = e)) }
+        val memo = sheet.memo.trim().ifEmpty { null }
+        record("ledger_custom", sheet.row, amount, sheet.method, memo, allowOver = sheet.over) { e, banner ->
+            _state.update { s ->
+                s.copy(
+                    pay =
+                        s.pay?.let {
+                            val over = it.over || e.overOutstanding
+                            it.copy(busy = false, error = banner, unsure = e.unsure(it.unsure), over = over)
+                        },
+                )
+            }
         }
     }
 
+    /**
+     * One desk payment under the action's idempotency key ([keys]): the same key until it succeeded or was refused
+     * for sure. [allowOver] is the overpayment answer (false first, true after "Record anyway").
+     */
     private fun record(
         source: String,
         row: LedgerRow,
         amount: Long,
         method: PayMethod,
         memo: String?,
-        onFailure: (CodeBanner) -> Unit,
+        allowOver: Boolean,
+        onFailure: (Throwable, CodeBanner) -> Unit,
     ) {
         val plan = row.treatmentPlanId ?: return
         if (amount <= 0 || _state.value.busy) return
@@ -563,9 +638,11 @@ class ClinicFinanceViewModel(
         viewModelScope.launch {
             repo.recordPayment(
                 clinic.clinicId,
-                RecordPayment(plan, amount, row.currency, method.wire, row.appointmentId, memo),
+                RecordPayment(plan, amount, row.currency, method.wire, row.appointmentId, memo, allowOver),
+                keys.current(),
             ).fold(
                 {
+                    keys.done()
                     tracker.track(
                         ClinicEvents.PaymentRecorded(source, method.trackName(), amountBucket(amount, row.currency)),
                     )
@@ -573,15 +650,18 @@ class ClinicFinanceViewModel(
                         it.copy(
                             busy = false,
                             pay = null,
+                            confirmFull = null,
                             banner = CodeBanner(Res.string.clinicFinancePaymentRecorded, error = false),
                         )
                     }
                     load()
                 },
                 { e ->
+                    if (e.refusedForSure) keys.done()
                     tracker.track(ClinicEvents.PaymentFailed(source, method.trackName(), e.toFailureReason()))
                     _state.update { it.copy(busy = false) }
-                    onFailure(failure(e, Res.string.clinicFinancePaymentFailed))
+                    val text = e.toMoneyWriteMessage(Res.string.clinicFinancePaymentFailed)
+                    onFailure(e, CodeBanner(text, requestId = e.requestId))
                 },
             )
         }
@@ -589,32 +669,48 @@ class ClinicFinanceViewModel(
 
     // --- Installments (09 §3.7) ---
 
-    fun installmentMenu(row: InstallmentRow?) = _state.update { it.copy(installmentMenu = row) }
+    fun installmentMenu(row: InstallmentRow?) =
+        _state.update { if (row != null && it.unverified != null) it else it.copy(installmentMenu = row) }
 
     fun openMarkPaid(row: InstallmentRow) =
         _state.update {
-            it.copy(
-                installmentMenu = null,
-                markPaid = MarkPaidSheet(row),
-            )
+            if (it.unverified != null) {
+                it
+            } else {
+                it.copy(
+                    installmentMenu = null,
+                    markPaid = MarkPaidSheet(row),
+                )
+            }
         }
 
     fun editMarkPaid(change: (MarkPaidSheet) -> MarkPaidSheet) =
-        _state.update { s -> s.copy(markPaid = s.markPaid?.let { change(it).copy(error = null) }) }
+        _state.update { s ->
+            val sheet = s.markPaid?.takeUnless { it.busy || it.unsure } ?: return@update s
+            s.copy(markPaid = change(sheet).copy(error = null))
+        }
 
-    fun closeMarkPaid() = _state.update { if (it.markPaid?.busy == true) it else it.copy(markPaid = null) }
+    fun closeMarkPaid() {
+        val sheet = _state.value.markPaid ?: return
+        if (sheet.busy) return
+        keys.done()
+        _state.update { it.copy(markPaid = null, unverified = if (sheet.unsure) it.view else it.unverified) }
+        if (sheet.unsure) load()
+    }
 
     fun markPaid() {
         val sheet = _state.value.markPaid ?: return
-        if (sheet.busy) return
+        if (sheet.busy || _state.value.unverified != null) return
         _state.update { it.copy(markPaid = sheet.copy(busy = true)) }
         viewModelScope.launch {
             repo.markPaid(
                 clinic.clinicId,
                 sheet.row.id,
                 MarkPaidBody(sheet.method.wire, sheet.memo.trim().ifEmpty { null }),
+                keys.current(),
             ).fold(
                 {
+                    keys.done()
                     tracker.track(
                         ClinicEvents.InstallmentStatusChanged(
                             "paid",
@@ -631,6 +727,7 @@ class ClinicFinanceViewModel(
                     load()
                 },
                 { e ->
+                    if (e.refusedForSure) keys.done()
                     tracker.track(ClinicEvents.InstallmentStatusFailed("paid", e.toFailureReason()))
                     _state.update {
                             s ->
@@ -638,7 +735,12 @@ class ClinicFinanceViewModel(
                             markPaid =
                                 s.markPaid?.copy(
                                     busy = false,
-                                    error = failure(e, Res.string.clinicFinanceInstallStatusUpdateFailed),
+                                    unsure = e.unsure(sheet.unsure),
+                                    error =
+                                        CodeBanner(
+                                            e.toMoneyWriteMessage(Res.string.clinicFinanceInstallStatusUpdateFailed),
+                                            requestId = e.requestId,
+                                        ),
                                 ),
                         )
                     }

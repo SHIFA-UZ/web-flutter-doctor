@@ -2982,5 +2982,11 @@
   "uploadedByDoctor": "Загружено врачом",
   "visitBriefingNoBriefing": "Для этого визита нет сводки ИИ.",
   "codeNotReceivedEmail": "Не пришёл код? Проверьте введённый email.",
-  "codeNotReceivedPhone": "Не пришёл код? Проверьте введённый номер телефона или email вашего аккаунта."
+  "codeNotReceivedPhone": "Не пришёл код? Проверьте введённый номер телефона или email вашего аккаунта.",
+  "clinicFinancePayFullConfirm": "{{amount}} от {{patient}}, {{method}}. Оплата сохраняется сразу.",
+  "paymentStillProcessing": "Оплата ещё сохраняется. Подождите немного и повторите или закройте и сначала проверьте оплату.",
+  "paymentOutcomeUnknown": "Не удалось проверить, прошла ли оплата. Повторите или закройте и сначала проверьте оплату.",
+  "paymentOverOutstanding": "Это больше суммы задолженности.",
+  "paymentRecordAnyway": "Всё равно записать",
+  "appointmentPlanTotalsStale": "Не удалось обновить суммы. Последняя оплата может быть не учтена."
 }

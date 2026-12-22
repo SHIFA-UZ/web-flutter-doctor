@@ -20,6 +20,7 @@ import shifa.doctor.data.api.ApiConfig
 import shifa.doctor.data.api.apiCall
 import shifa.doctor.data.api.createHttpClient
 import shifa.doctor.data.api.jwt
+import shifa.doctor.data.api.newIdempotencyKey
 import shifa.doctor.data.auth.AuthRepository
 import shifa.doctor.data.auth.Invite
 import shifa.doctor.data.catalog.CatalogRepository
@@ -228,6 +229,7 @@ class DemoBackendTest {
                     "CASH",
                     visit.appointmentId,
                 ),
+                newIdempotencyKey(),
             ).getOrThrow()
             assertThat(
                 finance.ledger(1, null, 0).getOrThrow().rows.map {
@@ -238,7 +240,12 @@ class DemoBackendTest {
                 finance.dashboard(1, null).getOrThrow().totalRevenueMinor,
             ).isEqualTo(before.totalRevenueMinor + visit.remainingMinor)
             val overdue = finance.installments(1, "overdue").getOrThrow().single()
-            finance.markPaid(1, overdue.id, shifa.doctor.data.model.MarkPaidBody("CASH")).getOrThrow()
+            finance.markPaid(
+                1,
+                overdue.id,
+                shifa.doctor.data.model.MarkPaidBody("CASH"),
+                newIdempotencyKey(),
+            ).getOrThrow()
             assertThat(finance.installments(1, "overdue").getOrThrow()).isEmpty()
             assertThat(finance.setInstallmentStatus(1, overdue.id, "OVERDUE").isFailure).isTrue()
             finance.createRecord(
@@ -651,6 +658,7 @@ class DemoBackendTest {
             finance.recordPayment(
                 1,
                 shifa.doctor.data.finance.RecordPayment(plan.id, 5_000_000, "UZS", "CASH", 102),
+                newIdempotencyKey(),
             ).getOrThrow()
             assertThat(repo.detail(plan.id).getOrThrow().summary.paidMinor).isEqualTo(plan.paidMinor + 5_000_000)
             assertThat(finance.payments(1).getOrThrow().single().linkedAppointmentId).isEqualTo(102L)
@@ -692,6 +700,7 @@ class DemoBackendTest {
             finance.recordPayment(
                 1,
                 shifa.doctor.data.finance.RecordPayment(plan.id, 50_000_000, "UZS", "CASH"),
+                newIdempotencyKey(),
             ).getOrThrow()
             finance.createInstallmentPlan(
                 1,

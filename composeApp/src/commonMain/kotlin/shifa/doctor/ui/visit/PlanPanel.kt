@@ -44,6 +44,7 @@ import shifa.doctor.generated.resources.appointmentPlanFinanceTitle
 import shifa.doctor.generated.resources.appointmentPlanFinanceTotal
 import shifa.doctor.generated.resources.appointmentPlanFulfillSheetHint
 import shifa.doctor.generated.resources.appointmentPlanNoOpenLines
+import shifa.doctor.generated.resources.appointmentPlanTotalsStale
 import shifa.doctor.generated.resources.appointmentTreatmentPlanChartHint
 import shifa.doctor.generated.resources.appointmentTreatmentPlanNone
 import shifa.doctor.generated.resources.appointmentTreatmentPlanPick
@@ -290,6 +291,15 @@ internal fun PlanFinance(
                     style = ShifaTextStyles.metaSmall(),
                     color = ShifaColors.Text.Primary,
                 )
+            }
+            // Not read again after this visit's payment: the server's last figures, never added up here.
+            if (plan.totalsStale) {
+                Text(
+                    tr(Res.string.appointmentPlanTotalsStale),
+                    style = ShifaTextStyles.metaSmall(),
+                    color = ShifaColors.Text.Warning,
+                )
+                ShifaLink(tr(Res.string.retry), actions.retry)
             }
         }
         Text(

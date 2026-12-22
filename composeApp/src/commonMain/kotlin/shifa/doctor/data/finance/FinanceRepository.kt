@@ -3,6 +3,7 @@ package shifa.doctor.data.finance
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import shifa.doctor.data.api.ApiConfig
+import shifa.doctor.data.api.IDEMPOTENCY_HEADER
 import shifa.doctor.data.api.apiCall
 import shifa.doctor.data.api.httpClient
 import shifa.doctor.data.api.rows
@@ -47,6 +49,9 @@ data class RecordPayment(
     val method: String,
     val linkedAppointmentId: Long? = null,
     val memo: String? = null,
+    // The overpayment question (BE-W1): null (old builds) is accepted as today, false refuses an amount above the
+    // outstanding with 409 `PAYMENT_EXCEEDS_OUTSTANDING`, true only after the user's "Record anyway".
+    val allowOverpayment: Boolean? = null,
 )
 
 /** A payment recorded on a treatment plan (`PaymentHistoryDto`): the visit's ledger and the Payments view (FIN-03). */
@@ -98,12 +103,15 @@ data class FinanceMonth(
 class FinanceRepository(
     private val client: () -> HttpClient = { httpClient },
 ) {
+    /** [key]: the action's [IDEMPOTENCY_HEADER], the same for every retry of one payment (made by the caller). */
     suspend fun recordPayment(
         clinicId: Long,
         payment: RecordPayment,
+        key: String,
     ): Result<Unit> =
         apiCall<JsonElement> {
             client().post(ApiConfig.Endpoints.clinicPayments(clinicId)) {
+                header(IDEMPOTENCY_HEADER, key)
                 contentType(ContentType.Application.Json)
                 setBody(payment)
             }
@@ -198,9 +206,11 @@ class FinanceRepository(
         clinicId: Long,
         itemId: Long,
         body: MarkPaidBody,
+        key: String,
     ): Result<Unit> =
         apiCall<JsonElement> {
             client().post(ApiConfig.Endpoints.clinicFinance(clinicId, "installment-items/$itemId/mark-paid")) {
+                header(IDEMPOTENCY_HEADER, key)
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }

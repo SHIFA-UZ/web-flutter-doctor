@@ -25,6 +25,7 @@ import shifa.doctor.generated.resources.videoCallNotYetAvailableMessage
 import shifa.doctor.generated.resources.visitFactsLoadFailed
 import shifa.doctor.ui.documents.PatientDocumentsUiState
 import shifa.doctor.ui.emailcode.CodeBanner
+import shifa.doctor.ui.theme.Gallery
 import shifa.doctor.ui.theme.PreviewTheme
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaSize
@@ -607,6 +608,26 @@ internal fun EndConfirmPreview() =
     PreviewTheme {
         EndConfirm(state.copy(awaitingScribe = true, dental = true), notes, dental, "10:00–10:30", 18, EndActions())
     }
+
+// The last End's payment was refused as more than the outstanding: the warning line and "Record anyway".
+@Composable
+internal fun EndConfirmRecordAnywayPreview() =
+    PreviewTheme {
+        EndConfirm(
+            state.copy(dental = true),
+            notes,
+            dental,
+            "10:00–10:30",
+            18,
+            EndActions(),
+            plan.copy(ticks = emptySet(), overRefused = true),
+        )
+    }
+
+// Plan finances after a payment whose plan couldn't be read again: the last totals, marked stale, with Retry.
+@Composable
+internal fun VisitPlanTotalsStalePreview() =
+    Gallery { PlanFinance(plan.copy(ticks = emptySet(), recorded = 50_000_000, totalsStale = true), PlanActions()) }
 
 // APPT-07 / SCRIBE-02: the steps, waiting for the AI notes (0:42) with Continue without waiting.
 @Composable

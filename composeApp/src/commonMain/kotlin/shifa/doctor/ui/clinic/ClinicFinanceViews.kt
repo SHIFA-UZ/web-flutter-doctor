@@ -113,6 +113,7 @@ import shifa.doctor.generated.resources.clinicFinancePayByCash
 import shifa.doctor.generated.resources.clinicFinancePayByOther
 import shifa.doctor.generated.resources.clinicFinancePayByTransfer
 import shifa.doctor.generated.resources.clinicFinancePayCustomAmount
+import shifa.doctor.generated.resources.clinicFinancePayFullConfirm
 import shifa.doctor.generated.resources.clinicFinancePaymentAmountLabel
 import shifa.doctor.generated.resources.clinicFinancePaymentConfirm
 import shifa.doctor.generated.resources.clinicFinancePaymentDialogTitle
@@ -170,12 +171,14 @@ import shifa.doctor.generated.resources.clinicRecordsNewRecord
 import shifa.doctor.generated.resources.clinicRecordsPickPatient
 import shifa.doctor.generated.resources.clinicRecordsSearchHint
 import shifa.doctor.generated.resources.clinicServiceCurrencyLabel
+import shifa.doctor.generated.resources.close
 import shifa.doctor.generated.resources.draft
 import shifa.doctor.generated.resources.ic_bell_16
 import shifa.doctor.generated.resources.ic_chev_d_16
 import shifa.doctor.generated.resources.ic_download_18
 import shifa.doctor.generated.resources.ic_plus_16
 import shifa.doctor.generated.resources.ic_wallet_18
+import shifa.doctor.generated.resources.paymentRecordAnyway
 import shifa.doctor.generated.resources.retry
 import shifa.doctor.generated.resources.visitsCount
 import shifa.doctor.ui.calendar.monthTitle
@@ -247,6 +250,9 @@ class FinanceActions(
     val export: (String, ByteArray) -> Boolean = { _, _ -> false },
     // A plan's balance (the dashboard's all-time Outstanding) opens the plan (TP-03).
     val openPlan: (Long) -> Unit = {},
+    // "Pay full" asks first: send, or close (after a lost answer Close reads the list again).
+    val confirmFull: () -> Unit = {},
+    val cancelFull: () -> Unit = {},
 )
 
 @Composable
@@ -289,6 +295,8 @@ internal fun ColumnScope.FinanceSection(
                 }
             },
             onOpenPlan,
+            vm::confirmFull,
+            vm::cancelFull,
         ),
     )
 }
@@ -376,6 +384,7 @@ internal fun ColumnScope.FinanceContent(
     }
     state.payMenu?.let { PayMenu(it, actions) }
     state.pay?.let { PaySheetView(it, state.zone, actions) }
+    state.confirmFull?.let { FullPayConfirm(it, actions) }
     state.installmentMenu?.let { InstallmentMenu(it, actions) }
     state.markPaid?.let { MarkPaidView(it, actions) }
     state.record?.let { RecordSheetView(it, clinic, actions) }
@@ -673,7 +682,8 @@ private fun ColumnScope.Ledger(
     shown.forEach { r ->
         val status = r.planSimplePaymentStatus?.uppercase()
         // Payable: a known plan, something still owed, and finance actions allowed (per visit, quirk 13).
-        val canPay = canManage && r.treatmentPlanId != null && r.remainingMinor > 0
+        // Not while a lost payment's outcome is unread (the list must be read again first).
+        val canPay = canManage && r.treatmentPlanId != null && r.remainingMinor > 0 && state.unverified == null
         val services = "${tr(Res.string.clinicLedgerColServices)}: ${r.services.size}"
         FinanceRow(
             ledgerDate(r, state.zone) + (r.doctorName?.let { " · $it" } ?: ""),
@@ -912,7 +922,7 @@ private fun ColumnScope.Installments(
     shown.forEach { r ->
         val status = r.status.uppercase()
         // A paid installment is final here (FIN-05: PAID rows locked); the others change through the menu.
-        val editable = canManage && status != "PAID"
+        val editable = canManage && status != "PAID" && state.unverified == null
         FinanceRow(
             listOfNotNull(
                 r.treatmentPlanTitle,
@@ -1181,12 +1191,20 @@ private fun PaySheetView(
     zone: String?,
     actions: FinanceActions,
 ) = ProfileSheet({ actions.closePay() }, confirmHide = { !sheet.busy }) {
+    // After a lost answer only Retry (the same payment, the same key) and Close; "Record anyway" after the cap.
+    val editable = !sheet.busy && !sheet.unsure
     ShifaDialogSheet(
         tr(Res.string.clinicFinancePaymentDialogTitle),
-        tr(Res.string.clinicFinancePaymentConfirm),
+        tr(
+            when {
+                sheet.unsure -> Res.string.retry
+                sheet.over -> Res.string.paymentRecordAnyway
+                else -> Res.string.clinicFinancePaymentConfirm
+            },
+        ),
         actions.savePay,
         body = listOfNotNull(sheet.row.patientName, date(sheet.row.startAt, zone)).joinToString(" · "),
-        cancelText = tr(Res.string.cancel),
+        cancelText = tr(if (sheet.unsure) Res.string.close else Res.string.cancel),
         onCancel = actions.closePay,
         confirmLoading = sheet.busy,
     ) {
@@ -1198,19 +1216,48 @@ private fun PaySheetView(
             Modifier.fillMaxWidth(),
             supportingText = if (bad) tr(Res.string.clinicFinanceInvalidAmount) else null,
             isError = bad,
-            enabled = !sheet.busy,
+            enabled = editable,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         )
-        MethodChips(sheet.method, !sheet.busy) { m -> actions.editPay { it.copy(method = m) } }
+        MethodChips(sheet.method, editable) { m -> actions.editPay { it.copy(method = m) } }
         ShifaInputField(
             sheet.memo,
             { v -> actions.editPay { it.copy(memo = v.take(MEMO_MAX)) } },
             tr(Res.string.clinicFinancePaymentMemoLabel),
             Modifier.fillMaxWidth(),
-            enabled = !sheet.busy,
+            enabled = editable,
         )
         sheet.error?.let { e -> codeBanner(e)?.let { it() } }
     }
+}
+
+/** "Pay full" asks before it sends (the amount, the patient, the method); after a lost answer Retry or Close. */
+@Composable
+private fun FullPayConfirm(
+    full: FullPay,
+    actions: FinanceActions,
+) = ProfileSheet({ actions.cancelFull() }, confirmHide = { !full.busy }) { FullPayDialog(full, actions) }
+
+@Composable
+internal fun FullPayDialog(
+    full: FullPay,
+    actions: FinanceActions,
+) = ShifaDialogSheet(
+    tr(Res.string.clinicFinancePaymentDialogTitle),
+    tr(if (full.unsure) Res.string.retry else Res.string.clinicFinancePaymentConfirm),
+    actions.confirmFull,
+    body =
+        tr(
+            Res.string.clinicFinancePayFullConfirm,
+            Money.format(full.row.remainingMinor, full.row.currency),
+            full.row.patientName.orEmpty(),
+            methodLabel(full.method.wire),
+        ),
+    cancelText = tr(if (full.unsure) Res.string.close else Res.string.cancel),
+    onCancel = actions.cancelFull,
+    confirmLoading = full.busy,
+) {
+    full.error?.let { e -> codeBanner(e)?.let { it() } }
 }
 
 @Composable
@@ -1245,26 +1292,27 @@ private fun MarkPaidView(
     sheet: MarkPaidSheet,
     actions: FinanceActions,
 ) = ProfileSheet({ actions.closeMarkPaid() }, confirmHide = { !sheet.busy }) {
+    val editable = !sheet.busy && !sheet.unsure
     ShifaDialogSheet(
         tr(Res.string.clinicFinanceMarkInstallmentPaid),
-        tr(Res.string.clinicFinancePaymentConfirm),
+        tr(if (sheet.unsure) Res.string.retry else Res.string.clinicFinancePaymentConfirm),
         actions.markPaid,
         body =
             listOfNotNull(
                 sheet.row.patientName,
                 Money.format(sheet.row.amountMinor, sheet.row.currency),
             ).joinToString(" · "),
-        cancelText = tr(Res.string.cancel),
+        cancelText = tr(if (sheet.unsure) Res.string.close else Res.string.cancel),
         onCancel = actions.closeMarkPaid,
         confirmLoading = sheet.busy,
     ) {
-        MethodChips(sheet.method, !sheet.busy) { m -> actions.editMarkPaid { it.copy(method = m) } }
+        MethodChips(sheet.method, editable) { m -> actions.editMarkPaid { it.copy(method = m) } }
         ShifaInputField(
             sheet.memo,
             { v -> actions.editMarkPaid { it.copy(memo = v.take(MEMO_MAX)) } },
             tr(Res.string.clinicFinancePaymentMemoLabel),
             Modifier.fillMaxWidth(),
-            enabled = !sheet.busy,
+            enabled = editable,
         )
         sheet.error?.let { e -> codeBanner(e)?.let { it() } }
     }

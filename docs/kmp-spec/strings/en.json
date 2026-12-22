@@ -2982,5 +2982,11 @@
   "uploadedByDoctor": "Uploaded by the doctor",
   "visitBriefingNoBriefing": "No AI briefing for this visit.",
   "codeNotReceivedEmail": "Didn't get a code? Check the email you entered.",
-  "codeNotReceivedPhone": "Didn't get a code? Check the phone number you entered, or the email on your account."
+  "codeNotReceivedPhone": "Didn't get a code? Check the phone number you entered, or the email on your account.",
+  "clinicFinancePayFullConfirm": "{{amount}} from {{patient}}, {{method}}. The payment is saved at once.",
+  "paymentStillProcessing": "This is still being saved. Wait a moment and retry, or close and check the payment first.",
+  "paymentOutcomeUnknown": "We couldn't check whether this went through. Retry, or close and check the payment first.",
+  "paymentOverOutstanding": "This is more than the outstanding amount.",
+  "paymentRecordAnyway": "Record anyway",
+  "appointmentPlanTotalsStale": "These totals couldn't be refreshed. They may not include the last payment."
 }

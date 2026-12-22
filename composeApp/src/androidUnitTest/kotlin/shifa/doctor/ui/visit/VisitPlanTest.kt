@@ -24,6 +24,8 @@ import shifa.doctor.data.treatmentplans.TreatmentPlansRepository
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentPlanApplyFailed
 import shifa.doctor.generated.resources.appointmentPlanPaymentFailed
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
+import shifa.doctor.generated.resources.paymentOverOutstanding
 import shifa.doctor.generated.resources.plansLoadFailed
 
 class VisitPlanTest {
@@ -34,7 +36,10 @@ class VisitPlanTest {
     private var payWrites = true
     private var completedOnServer = setOf<Long>()
     private var ours = listOf<Long>()
-    private val ledger = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    // The Idempotency-Key of every payment POST; the keys whose payment the server saved (a repeat replays it).
+    private val payKeys = java.util.concurrent.CopyOnWriteArrayList<String?>()
+    private val savedKeys = java.util.concurrent.CopyOnWriteArraySet<String?>()
 
     private fun summary(
         id: Long,
@@ -46,6 +51,8 @@ class VisitPlanTest {
     private var plansStatus = HttpStatusCode.OK
     private var fulfilStatus = HttpStatusCode.OK
     private var payStatus = HttpStatusCode.OK
+    private var payBody = "{}"
+    private var detailStatus = HttpStatusCode.OK
     private val meta = { fdi: String -> "\"{\\\"fdi\\\":\\\"$fdi\\\"}\"" }
     private val detail get() =
         """{"summary":${summary(5)},"lines":[
@@ -71,20 +78,27 @@ class VisitPlanTest {
             when {
                 path == "me/clinics" -> ok("""[{"clinicId":2,"name":"Shifa Dev Clinic"}]""")
                 path == "treatment-plans" -> respond(plans, plansStatus, json)
-                path == "treatment-plans/5/detail" -> ok(detail)
+                path == "treatment-plans/5/detail" -> respond(detail, detailStatus, json)
                 path == "treatment-plans/5/fulfillment-candidates" ->
                     ok(
                         """[{"lineId":1,"title":"Root canal","fdi":"36"},{"lineId":2,"title":"Crown","fdi":"36"},{"lineId":4,"title":"Cleaning"}]""",
                     )
                 path.endsWith("/fulfill") -> respond(detail, fulfilStatus, json)
-                path == "clinics/2/finance/payments" && req.method.value == "GET" -> ok("[${ledger.joinToString(",")}]")
                 path == "clinics/2/finance/payments" -> {
-                    // A write that happened although the answer was an error (a lost response).
-                    if (payStatus == HttpStatusCode.OK || payWrites) {
-                        paid += 15_000_000
-                        ledger += """{"id":${ledger.size + 1},"treatmentPlanId":5,"amountMinor":15000000,"currency":"UZS","method":"CARD_EXTERNAL","linkedAppointmentId":7}"""
+                    val key = req.headers["Idempotency-Key"]
+                    payKeys += key
+                    when {
+                        // The backend's filter: a key whose payment was saved answers that again, saves nothing.
+                        key in savedKeys -> ok("{}")
+                        else -> {
+                            // A write that happened although the answer was an error (a lost response).
+                            if (payStatus == HttpStatusCode.OK || payWrites) {
+                                paid += 15_000_000
+                                savedKeys += key
+                            }
+                            respond(payBody, payStatus, json)
+                        }
                     }
-                    respond("{}", payStatus, json)
                 }
                 else -> respond("{}", HttpStatusCode.NotFound, json)
             }
@@ -194,16 +208,16 @@ class VisitPlanTest {
         classToTest.amount("150 000")
         payStatus = HttpStatusCode.InternalServerError
         payWrites = false
-        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.appointmentPlanPaymentFailed)
+        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.paymentOutcomeUnknown)
         assertThat(classToTest.state.value.recorded).isNull()
-        // Not recorded by the server: the field is held until End has checked, then the payment is posted.
+        // Its outcome unknown: the field is held and the next End sends the same payment again.
         classToTest.amount("1")
         assertThat(classToTest.state.value.amount).isEqualTo("150 000")
         payStatus = HttpStatusCode.OK
         assertThat(runBlocking { classToTest.recordPayment() }).isNull()
         assertThat(classToTest.state.value.detail?.summary?.paidMinor).isEqualTo(25_000_000L)
         assertThat(writes().last()).isEqualTo(
-            "POST clinics/2/finance/payments {\"treatmentPlanId\":5,\"amountMinor\":15000000,\"currency\":\"UZS\",\"method\":\"CARD_EXTERNAL\",\"linkedAppointmentId\":7}",
+            "POST clinics/2/finance/payments {\"treatmentPlanId\":5,\"amountMinor\":15000000,\"currency\":\"UZS\",\"method\":\"CARD_EXTERNAL\",\"linkedAppointmentId\":7,\"allowOverpayment\":false}",
         )
         assertThat(classToTest.state.value.recorded).isEqualTo(15_000_000L)
         // Recorded once: End again doesn't post it again, and the field is locked.
@@ -214,20 +228,27 @@ class VisitPlanTest {
     }
 
     @Test
-    fun `a payment the server recorded although its answer was lost is not posted again, and the plan stays`() {
+    fun `a payment whose answer was lost is sent again with the same key and the same body, and the plan stays`() {
         plans = "[${summary(5)},${summary(6)}]"
         val classToTest = opened(linked = 5)
         classToTest.amount("150 000")
         classToTest.method(PayMethod.Card)
         payStatus = HttpStatusCode.GatewayTimeout
-        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.appointmentPlanPaymentFailed)
+        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.paymentOutcomeUnknown)
         // The payment belongs to this plan now, with its amount and method.
         classToTest.select(6)
         classToTest.method(PayMethod.Cash)
         assertThat(classToTest.state.value.selectedId).isEqualTo(5L)
         assertThat(classToTest.state.value.method).isEqualTo(PayMethod.Card)
+        payStatus = HttpStatusCode.OK
         assertThat(runBlocking { classToTest.recordPayment() }).isNull()
-        assertThat(writes().count { it.contains("payments") }).isEqualTo(1)
+        val payments = writes().filter { it.contains("payments") }
+        assertThat(payments).hasSize(2)
+        assertThat(payments.distinct()).hasSize(1)
+        assertThat(payKeys).hasSize(2)
+        assertThat(payKeys.distinct()).hasSize(1)
+        assertThat(payKeys.first()).matches("[A-Za-z0-9_-]{8,128}")
+        // Saved once by the server.
         assertThat(classToTest.state.value.recorded).isEqualTo(15_000_000L)
         assertThat(classToTest.state.value.detail?.summary?.paidMinor).isEqualTo(25_000_000L)
     }
@@ -290,5 +311,79 @@ class VisitPlanTest {
         assertThat(classToTest.open("21")).isFalse()
         assertThat(classToTest.open("36")).isTrue()
         assertThat(classToTest.state.value.sheet).isEqualTo("36")
+    }
+
+    private fun overRefusal() {
+        payStatus = HttpStatusCode.Conflict
+        payBody = """{"status":409,"code":"PAYMENT_EXCEEDS_OUTSTANDING","outstandingMinor":20000000,"currency":"UZS"}"""
+        payWrites = false
+    }
+
+    private fun payAccepted() {
+        payStatus = HttpStatusCode.OK
+        payBody = "{}"
+    }
+
+    @Test
+    fun `an amount above the outstanding is refused with its own text, then sent with allowOverpayment true and a new key`() {
+        val classToTest = opened()
+        classToTest.amount("150 000")
+        overRefusal()
+        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.paymentOverOutstanding)
+        assertThat(classToTest.state.value.overRefused).isTrue()
+        assertThat(classToTest.state.value.attempt).isNull()
+        assertThat(writes().last()).endsWith(",\"allowOverpayment\":false}")
+        payAccepted()
+        assertThat(runBlocking { classToTest.recordPayment() }).isNull()
+        assertThat(writes().last()).endsWith(",\"allowOverpayment\":true}")
+        assertThat(payKeys.distinct()).hasSize(2)
+        assertThat(classToTest.state.value.overRefused).isFalse()
+    }
+
+    @Test
+    fun `changing the amount after the refusal asks again`() {
+        val classToTest = opened()
+        classToTest.amount("150 000")
+        overRefusal()
+        runBlocking { classToTest.recordPayment() }
+        classToTest.amount("150 000")
+        assertThat(classToTest.state.value.overRefused).isTrue()
+        classToTest.amount("100 000")
+        assertThat(classToTest.state.value.overRefused).isFalse()
+        runBlocking { classToTest.recordPayment() }
+        classToTest.method(PayMethod.Transfer)
+        assertThat(classToTest.state.value.overRefused).isFalse()
+        payAccepted()
+        assertThat(runBlocking { classToTest.recordPayment() }).isNull()
+        assertThat(writes().last()).endsWith(",\"allowOverpayment\":false}")
+    }
+
+    @Test
+    fun `when the plan cannot be read after the payment the totals stay as the server last sent them and are marked stale`() {
+        val classToTest = opened()
+        classToTest.amount("150 000")
+        detailStatus = HttpStatusCode.InternalServerError
+        assertThat(runBlocking { classToTest.recordPayment() }).isNull()
+        val s = classToTest.state.value
+        assertThat(s.recorded).isEqualTo(15_000_000L)
+        assertThat(s.totalsStale).isTrue()
+        // Never added up in the app: the figures from before the payment, marked as not refreshed.
+        assertThat(s.detail!!.summary.paidMinor).isEqualTo(10_000_000L)
+        assertThat(s.detail!!.summary.owedMinor).isEqualTo(20_000_000L)
+    }
+
+    @Test
+    fun `a later read of the plan clears the stale mark`() {
+        val classToTest = opened()
+        classToTest.amount("150 000")
+        detailStatus = HttpStatusCode.InternalServerError
+        runBlocking { classToTest.recordPayment() }
+        classToTest.retry()
+        settle { classToTest.state.value.linesError != null }
+        assertThat(classToTest.state.value.totalsStale).isTrue()
+        detailStatus = HttpStatusCode.OK
+        classToTest.retry()
+        settle { !classToTest.state.value.totalsStale }
+        assertThat(classToTest.state.value.detail!!.summary.paidMinor).isEqualTo(25_000_000L)
     }
 }

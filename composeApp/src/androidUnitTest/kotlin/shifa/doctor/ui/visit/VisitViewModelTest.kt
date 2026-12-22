@@ -32,7 +32,6 @@ import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.aiDailyLimitReached
 import shifa.doctor.generated.resources.aiDocumentationWillAppearShortly
 import shifa.doctor.generated.resources.aiNotesUploaded
-import shifa.doctor.generated.resources.appointmentPlanPaymentFailed
 import shifa.doctor.generated.resources.dentalLoadFailed
 import shifa.doctor.generated.resources.endFailed
 import shifa.doctor.generated.resources.noForm0252Yet
@@ -40,6 +39,7 @@ import shifa.doctor.generated.resources.noItemsToSave
 import shifa.doctor.generated.resources.noShowMarked
 import shifa.doctor.generated.resources.noShowNotAllowed
 import shifa.doctor.generated.resources.patientSignatureRequestSent
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
 import shifa.doctor.generated.resources.photoLimit
 import shifa.doctor.generated.resources.recordingAlreadyProcessing
 import shifa.doctor.generated.resources.summaryNotSaved
@@ -64,6 +64,7 @@ class VisitViewModelTest {
     private var dentalReadFails = false
     private var planOn = false
     private var payStatus = HttpStatusCode.OK
+    private var planDetailFails = false
 
     // BE-10: the no-show answer and what was sent.
     private var noShowStatus = HttpStatusCode.OK
@@ -118,6 +119,8 @@ class VisitViewModelTest {
                 path == "appointments/7/draft-notes" -> ok(drafts)
                 path == "me/clinics" && planOn -> ok("""[{"clinicId":2,"name":"Clinic"}]""")
                 path == "treatment-plans" && planOn -> ok("[$planSummary]")
+                path == "treatment-plans/5/detail" && planDetailFails ->
+                    respond("""{"status":500}""", HttpStatusCode.InternalServerError, json)
                 path == "treatment-plans/5/detail" -> ok(planDetail)
                 path == "treatment-plans/5/fulfillment-candidates" ->
                     ok(
@@ -567,7 +570,7 @@ class VisitViewModelTest {
         payStatus = HttpStatusCode.InternalServerError
         classToTest.end()
         ended(classToTest)
-        assertThat(classToTest.state.value.end.error?.text).isEqualTo(Res.string.appointmentPlanPaymentFailed)
+        assertThat(classToTest.state.value.end.error?.text).isEqualTo(Res.string.paymentOutcomeUnknown)
         assertThat(calls.none { it.startsWith("PUT appointments/7/complete") }).isTrue()
         payStatus = HttpStatusCode.OK
         classToTest.end()
@@ -583,6 +586,25 @@ class VisitViewModelTest {
         ).inOrder()
         val plan = summaries.single().plan!!
         assertThat(plan.lines.single().tooth).isEqualTo("16")
+        assertThat(plan.payment?.first).isEqualTo(10_000_000L)
+    }
+
+    @Test
+    fun `the summary leaves paid and outstanding out while the totals are stale`() {
+        planOn = true
+        val classToTest = opened(profession = "Dentist")
+        settle { classToTest.plan.state.value.candidates != null }
+        classToTest.plan.amount("100 000")
+        // The payment is saved, but the plan can't be read after it.
+        planDetailFails = true
+        classToTest.end()
+        ended(classToTest)
+        assertThat(classToTest.state.value.end.done).isTrue()
+        assertThat(classToTest.plan.state.value.totalsStale).isTrue()
+        val plan = summaries.single().plan!!
+        assertThat(plan.totalMinor).isEqualTo(30_000_000L)
+        assertThat(plan.paidMinor).isNull()
+        assertThat(plan.owedMinor).isNull()
         assertThat(plan.payment?.first).isEqualTo(10_000_000L)
     }
 

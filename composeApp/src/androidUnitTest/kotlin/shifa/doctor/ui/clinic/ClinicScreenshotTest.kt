@@ -45,6 +45,10 @@ class ClinicScreenshotTest {
         }
 
     @Test
+    fun financeFullPayConfirm() =
+        captureRoboImage("screenshots/Clinic_finance_full_pay_confirm.png") { FinanceFullPayConfirmPreview() }
+
+    @Test
     fun plans() = captureRoboImage("screenshots/Clinic_plans.png") { ClinicPlansPreview() }
 
     @Test

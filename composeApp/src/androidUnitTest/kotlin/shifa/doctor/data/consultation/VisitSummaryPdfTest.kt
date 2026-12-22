@@ -148,6 +148,31 @@ class VisitSummaryPdfTest {
     }
 
     @Test
+    fun `a plan without paid and outstanding prints its total and the visit's payment only`() {
+        val plan =
+            VisitSummaryPlan(
+                title = "Upper jaw",
+                totalMinor = 30_000_000,
+                paidMinor = null,
+                owedMinor = null,
+                currency = "UZS",
+                lines = emptyList(),
+                payment = 5_000_000L to "Cash",
+            )
+        val all = texts(classToTest.pages(summary.copy(plan = plan), VisitSummaryLabels()))
+        val money = shifa.doctor.utils.Money::format
+        assertInOrder(
+            all,
+            listOf(
+                "Upper jaw",
+                "Plan total: ${money(30_000_000, "UZS")}",
+                "Payment this visit (Cash): ${money(5_000_000, "UZS")}",
+            ),
+        )
+        assertThat(all.none { it.startsWith("Paid:") || it.startsWith("Outstanding:") }).isTrue()
+    }
+
+    @Test
     fun `before and after photos follow the summary, one page each with its label`() {
         val pages =
             classToTest.pages(

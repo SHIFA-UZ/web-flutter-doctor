@@ -315,6 +315,13 @@ returns the first response. Standard Spring filter + a small table.
 orchestrator re-reads the plan before retrying and skips a payment that already appears with the same amount and
 minute, marked `ponytail:`.
 
+**Sent since 2026-12-22 (`fix/finance-write-safety`, DOC-1):** the backend's `IdempotencyFilter` covers
+`POST /clinics/{id}/finance/payments` and `…/installment-items/{id}/mark-paid` (production included). The app sends
+`Idempotency-Key` on both, one key per action (`data/api/Idempotency.kt`): Clinic › Finance (pay full, custom amount,
+mark paid), the plan's Record payment, the plan wizard's initial payment and the visit's payment at End. A lost answer
+is retried with the same key and body; the visit's ledger guess is gone. Still without a key: `visit-charges` and
+`treatment-plans/{id}/payments` (the app calls neither).
+
 ## BE-14 Chat cursor and push-driven refresh
 
 **Needed by:** flows `07/01`, `07/02`, `07/10`; tickets CHAT-02, CHAT-03. Spec `15` §4 row 3.

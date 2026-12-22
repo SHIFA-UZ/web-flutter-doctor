@@ -223,6 +223,7 @@
     <string name="appointmentPlanNoLinesOnTooth">Bu tish uchun ochiq reja bandlari yo'q.</string>
     <string name="appointmentPlanNoOpenLines">Bu rejada ochiq bandlar yo'q.</string>
     <string name="appointmentPlanPaymentFailed">To'lovni qayd etib bo'lmadi. Qabul yakunlanmadi.</string>
+    <string name="appointmentPlanTotalsStale">Summalarni yangilab bo'lmadi. Oxirgi to'lov hisobga olinmagan bo'lishi mumkin.</string>
     <string name="appointmentStatusCancelled">Bekor qilingan</string>
     <string name="appointmentStatusCompleted">Yakunlangan</string>
     <string name="appointmentStatusConfirmed">Tasdiqlangan</string>
@@ -628,6 +629,7 @@
     <string name="clinicFinancePayByOther">Boshqa</string>
     <string name="clinicFinancePayByTransfer">O'tkazma</string>
     <string name="clinicFinancePayCustomAmount">Boshqa summa…</string>
+    <string name="clinicFinancePayFullConfirm">%1$s, %2$s, %3$s. To'lov darhol saqlanadi.</string>
     <string name="clinicFinancePaymentAmountLabel">Summa</string>
     <string name="clinicFinancePaymentConfirm">Saqlash</string>
     <string name="clinicFinancePaymentDialogTitle">To'lovni qayd qilish</string>
@@ -2127,11 +2129,15 @@
     <string name="paymentLabel">TO'LOV: %1$s</string>
     <string name="paymentMethodCardTerminal">Karta (terminal)</string>
     <string name="paymentNotRequired">To'lov talab qilinmaydi</string>
+    <string name="paymentOutcomeUnknown">To'lov o'tgan-o'tmaganini tekshirib bo'lmadi. Qayta urining yoki yopib, avval to'lovni tekshiring.</string>
+    <string name="paymentOverOutstanding">Bu qarzdorlik summasidan ko'p.</string>
     <string name="paymentPaid">To'langan</string>
     <string name="paymentPending">To'lov kutilmoqda</string>
+    <string name="paymentRecordAnyway">Baribir qayd etish</string>
     <string name="paymentReminderFailed">Eslatma yuborilmadi: %1$s</string>
     <string name="paymentReminderSent">Eslatma bemorga yuborildi</string>
     <string name="paymentStateRaw">%1$s</string>
+    <string name="paymentStillProcessing">To'lov hali saqlanmoqda. Biroz kutib qayta urining yoki yopib, avval to'lovni tekshiring.</string>
     <string name="paymentUnknown">Noma'lum</string>
     <string name="paymentsOpsTitle">To'lov operatsiyalari</string>
     <string name="payouts">To'lovlar</string>

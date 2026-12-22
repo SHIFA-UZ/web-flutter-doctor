@@ -223,6 +223,7 @@
     <string name="appointmentPlanNoLinesOnTooth">Нет открытых пунктов для этого зуба.</string>
     <string name="appointmentPlanNoOpenLines">Нет открытых пунктов в этом плане.</string>
     <string name="appointmentPlanPaymentFailed">Не удалось записать оплату. Приём не завершён.</string>
+    <string name="appointmentPlanTotalsStale">Не удалось обновить суммы. Последняя оплата может быть не учтена.</string>
     <string name="appointmentStatusCancelled">Отменён</string>
     <string name="appointmentStatusCompleted">Завершён</string>
     <string name="appointmentStatusConfirmed">Подтверждён</string>
@@ -628,6 +629,7 @@
     <string name="clinicFinancePayByOther">Другое</string>
     <string name="clinicFinancePayByTransfer">Перевод</string>
     <string name="clinicFinancePayCustomAmount">Другая сумма…</string>
+    <string name="clinicFinancePayFullConfirm">%1$s от %2$s, %3$s. Оплата сохраняется сразу.</string>
     <string name="clinicFinancePaymentAmountLabel">Сумма</string>
     <string name="clinicFinancePaymentConfirm">Сохранить оплату</string>
     <string name="clinicFinancePaymentDialogTitle">Зафиксировать оплату</string>
@@ -2127,11 +2129,15 @@
     <string name="paymentLabel">ОПЛАТА: %1$s</string>
     <string name="paymentMethodCardTerminal">Карта (терминал)</string>
     <string name="paymentNotRequired">Оплата не требуется</string>
+    <string name="paymentOutcomeUnknown">Не удалось проверить, прошла ли оплата. Повторите или закройте и сначала проверьте оплату.</string>
+    <string name="paymentOverOutstanding">Это больше суммы задолженности.</string>
     <string name="paymentPaid">Оплачено</string>
     <string name="paymentPending">Ожидает оплату</string>
+    <string name="paymentRecordAnyway">Всё равно записать</string>
     <string name="paymentReminderFailed">Не удалось отправить напоминание: %1$s</string>
     <string name="paymentReminderSent">Напоминание отправлено пациенту</string>
     <string name="paymentStateRaw">%1$s</string>
+    <string name="paymentStillProcessing">Оплата ещё сохраняется. Подождите немного и повторите или закройте и сначала проверьте оплату.</string>
     <string name="paymentUnknown">Неизвестно</string>
     <string name="paymentsOpsTitle">Платёжные операции</string>
     <string name="payouts">Выплаты</string>

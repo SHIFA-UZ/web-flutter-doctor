@@ -934,8 +934,9 @@ class VisitViewModel(
         return VisitSummaryPlan(
             title = d.summary.title?.takeIf { it.isNotBlank() } ?: "${labels.untitledPlan} #${d.summary.id}",
             totalMinor = d.summary.totalMinor,
-            paidMinor = d.summary.paidMinor,
-            owedMinor = d.summary.owedMinor,
+            // Not refreshed after this visit's payment: left out rather than printed stale.
+            paidMinor = d.summary.paidMinor.takeUnless { p.totalsStale },
+            owedMinor = d.summary.owedMinor.takeUnless { p.totalsStale },
             currency = d.summary.currency,
             lines = done.map { PlanSummaryLine(it.tooth, it.title, it.lineTotalMinor, it.currency) },
             payment = p.recorded?.let { it to labels.method(p.method) },

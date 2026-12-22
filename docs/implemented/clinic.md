@@ -383,3 +383,34 @@ Built 2026-11-06. Spec 09 §4.4, flow 09/16, ticket TP-05. `data/treatmentplans/
   sequence, no empty rows, footer on every page, 80 lines over pages with every text ending inside the margin and the
   signature block together, a 700-word diagnosis, every tooth heading with its first line, the schedule's own status);
   `ClinicPlansViewModelTest` (export: nothing before the plan is read, the file name, the failures).
+
+## DOC-1 · Write safety on desk payments (Finance, plan, wizard)
+
+Built 2026-12-22 on `fix/finance-write-safety` (finance plan DOC-1; roadmap 1.1, 1.2, 1.5). No design board: the
+states below are not in the design.
+
+- **One key per action** (`data/api/Idempotency.kt`, `IdempotencyKeys`): `POST …/finance/payments` and
+  `…/installment-items/{id}/mark-paid` carry `Idempotency-Key`. The key is made at the first send and kept until the
+  payment succeeded, was refused for sure (a plain 4xx) or the sheet was closed.
+- **Unknown outcome** (no answer, timeout, 5xx, `IDEMPOTENCY_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`): the sheet stays
+  open, its fields are locked (the view model's setters return at once), the buttons are Retry (same body, same key) and
+  Close. The text is "We couldn't check whether this went through…" (`paymentOutcomeUnknown`), never "failed".
+- **After that Close:** the list (Finance: `unverified` = the view) or the plan (`PlanDetailUiState.unverified`) is read
+  again; until one read of it succeeded the pay pills, the instalment menu and the plan's Record payment do nothing. A
+  failed read keeps today's error with Retry.
+- **Pay full asks first:** "Paid by cash / card / transfer / other" opens a confirmation ("{amount} from {patient},
+  {method}. The payment is saved at once.") with Save payment / Cancel; it closes when the payment is saved.
+- **Overpayment** (BE-W1): every new send carries `allowOverpayment`, `false` first. A 409
+  `PAYMENT_EXCEEDS_OUTSTANDING` in the custom-amount or plan sheet shows "This is more than the outstanding amount." and
+  the button "Record anyway", which sends the same amount with `true` under a new key; changing the amount asks again.
+  Pay full sends `false` only (a refusal closes the dialog, shows the banner and reads the list again). An older backend
+  ignores the field.
+- **Plan wizard:** the initial payment carries a key and `allowOverpayment = false`; a lost answer says
+  `paymentOutcomeUnknown` and the wizard's Retry re-sends it with the same key (the wizard already takes no edits once
+  the plan exists, so the body cannot change).
+- **Tests:** `IdempotencyKeysTest`; `ClinicFinanceViewModelTest` (pay full asks first, a saved one closes, a lost
+  answer keeps the dialog and reuses the key, the locked custom sheet and its reload, a refusal gets a new key, the
+  overpayment question, mark paid's key, the unverified guards and a failed reload, another view's load not clearing
+  it); `ClinicPlansViewModelTest` (key and flag, unverified plan); `PlanWizardViewModelTest` (same key on retry, amount
+  locked); `DemoBackendTest` (keys passed). Screenshot `Clinic_finance_full_pay_confirm`.
+

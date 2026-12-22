@@ -30,8 +30,11 @@ import shifa.doctor.stopAll
 @OptIn(ExperimentalCoroutinesApi::class)
 class ClinicPlansViewModelTest {
     private val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val keys = java.util.concurrent.CopyOnWriteArrayList<String?>()
     private var detailMissing = false
+    private var detailFails = false
     private var statusFails = false
+    private var paymentFails = false
     private val plan = """{"id":501,"clinicId":2,"patientId":12,"patientName":"Jasur","title":"Molars","status":"ACTIVE","totalMinor":160000000,"paidMinor":100000000,"owedMinor":60000000,"currency":"UZS","visitCount":2,"linesCompletedCount":1,"linesTotalCount":3}"""
 
     // BE-01's `GET /treatment-plans/{id}/pdf`: missing (404, today's production) unless a test serves it.
@@ -45,6 +48,7 @@ class ClinicPlansViewModelTest {
                 val q = req.url.encodedQuery
                 val body = req.body.toByteArray().decodeToString()
                 calls += "${req.method.value} $path" + (if (q.isEmpty()) "" else "?$q") + (if (body.isEmpty()) "" else " $body")
+                if (req.method.value == "POST") keys += req.headers["Idempotency-Key"]
                 val json = headersOf(HttpHeaders.ContentType, "application/json")
 
                 fun ok(s: String) = respond(s, HttpStatusCode.OK, json)
@@ -63,10 +67,14 @@ class ClinicPlansViewModelTest {
                             HttpStatusCode.NotFound,
                             json,
                         )
+                    path == "treatment-plans/501/detail" && detailFails ->
+                        respond("""{"status":500,"code":"INTERNAL"}""", HttpStatusCode.InternalServerError, json)
                     path == "treatment-plans/501/detail" ->
                         ok(
                             """{"summary":$plan,"lines":[{"id":1,"title":"Root canal","lineTotalMinor":80000000,"status":"COMPLETED","specialtyMetadata":"{\"fdi\":\"36\"}"}],"installmentPlans":[{"installmentPlanId":61,"status":"ACTIVE","totalAmountMinor":30000000,"currency":"UZS","numInstallments":1,"scheduleRows":[{"installmentItemId":801,"sequenceNumber":1,"amountMinor":30000000,"currency":"UZS","dueDate":"2026-12-01","status":"PENDING"}]}]}""",
                         )
+                    path == "clinics/2/finance/payments" && paymentFails ->
+                        respond("""{"status":502,"code":"BAD_GATEWAY"}""", HttpStatusCode.BadGateway, json)
                     path == "clinics/2/finance/payments" -> ok("""{"id":1}""")
                     path == "treatment-plans/501/pdf" ->
                         serverPdf?.let {
@@ -164,7 +172,7 @@ class ClinicPlansViewModelTest {
         settle { vm.state.value.pay == null }
         assertThat(calls.single { it.startsWith("POST clinics/2/finance/payments") })
             .isEqualTo(
-                """POST clinics/2/finance/payments {"treatmentPlanId":501,"amountMinor":20000000,"currency":"UZS","method":"TRANSFER"}""",
+                """POST clinics/2/finance/payments {"treatmentPlanId":501,"amountMinor":20000000,"currency":"UZS","method":"TRANSFER","allowOverpayment":false}""",
             )
 
         detailMissing = true
@@ -304,5 +312,53 @@ class ClinicPlansViewModelTest {
                 ClinicEvents.PlanPdfExported("app"),
                 ClinicEvents.PlanPdfExportFailed("render_failed"),
             ).inOrder()
+    }
+
+    private fun detail(): PlanDetailViewModel =
+        PlanDetailViewModel(501, 2, TreatmentPlansRepository { client }, FinanceRepository { client })
+            .also { created += it }
+            .also { vm ->
+                vm.load()
+                settle { vm.state.value.detail != null }
+            }
+
+    @Test
+    fun `the plan payment sends a key and false for overpayment`() {
+        val vm = detail()
+        vm.openPay()
+        vm.savePay()
+        settle { vm.state.value.pay == null }
+        assertThat(
+            calls.single { it.startsWith("POST clinics/2/finance/payments") },
+        ).endsWith(",\"allowOverpayment\":false}")
+        assertThat(keys.single()).matches("[A-Za-z0-9_-]{8,128}")
+    }
+
+    @Test
+    fun `after an unknown outcome and Close the plan's pay action stays off until the plan was read again`() {
+        val vm = detail()
+        paymentFails = true
+        vm.openPay()
+        vm.savePay()
+        settle { vm.state.value.pay?.unsure == true }
+        vm.editPay { it.copy(amount = "1") }
+        assertThat(vm.state.value.pay!!.amount).isEqualTo("600000")
+        // Retry: the same body under the same key.
+        vm.savePay()
+        settle { keys.size == 2 && vm.state.value.pay?.busy == false }
+        assertThat(keys.distinct()).hasSize(1)
+        assertThat(calls.filter { it.startsWith("POST") }.distinct()).hasSize(1)
+        paymentFails = false
+        detailFails = true
+        vm.closePay()
+        settle { vm.state.value.error != null }
+        assertThat(vm.state.value.unverified).isTrue()
+        vm.openPay()
+        assertThat(vm.state.value.pay).isNull()
+        detailFails = false
+        vm.load()
+        settle { !vm.state.value.unverified }
+        vm.openPay()
+        assertThat(vm.state.value.pay).isNotNull()
     }
 }
