@@ -1063,7 +1063,10 @@ private fun NotesCard(
         block = true,
     )
     // DENTAL-03: the patient's treatment plan, while the visit is open.
-    if (state.visit?.completed != true) PlanPanel(plan, state.mode == VisitMode.Dental, state.dental, actions.plan)
+    if (state.visit?.completed != true) {
+        BookedPaidNote(state.visit)
+        PlanPanel(plan, state.mode == VisitMode.Dental, state.dental, actions.plan)
+    }
     when (state.helper) {
         VisitHelper.Ai -> AiHelper(state, notes, actions)
         VisitHelper.Form -> FormHelper(state.forms.firstOrNull(), actions, addable = !state.readOnly)
