@@ -101,8 +101,8 @@ private const val AMOUNT_MAX = 20
 private val QUICK_PERCENTS = listOf(25L, 50L, 75L)
 private val ROUTES = listOf("CLINIC", "CARD")
 
-// The reason codes (section 4.1) with their labels; null = no reason.
-private val REASONS: List<Pair<String?, StringResource>> =
+// The reason codes (section 4.1) with their labels; null = no reason. The payment detail reads its refund lines from it too.
+internal val REFUND_REASONS: List<Pair<String?, StringResource>> =
     listOf(
         null to Res.string.financesRefundReasonNone,
         "VISIT_CANCELLED" to Res.string.financesRefundReasonCancelled,
@@ -475,11 +475,11 @@ internal fun RefundContent(
         var open by remember { mutableStateOf(false) }
         ShifaDropdown(
             tr(Res.string.financesReason),
-            REASONS.map { tr(it.second) },
-            tr(REASONS.firstOrNull { it.first == state.reason }?.second ?: Res.string.financesRefundReasonNone),
+            REFUND_REASONS.map { tr(it.second) },
+            tr(REFUND_REASONS.firstOrNull { it.first == state.reason }?.second ?: Res.string.financesRefundReasonNone),
             { i ->
                 open = false
-                REASONS.getOrNull(i)?.let { actions.reason(it.first) }
+                REFUND_REASONS.getOrNull(i)?.let { actions.reason(it.first) }
             },
             open,
             { open = it && editable },

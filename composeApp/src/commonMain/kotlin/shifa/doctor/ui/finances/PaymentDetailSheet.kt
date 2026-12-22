@@ -66,10 +66,6 @@ import shifa.doctor.generated.resources.financesReceiptFailed
 import shifa.doctor.generated.resources.financesReceiptHint
 import shifa.doctor.generated.resources.financesReceiptSaved
 import shifa.doctor.generated.resources.financesRefundPayment
-import shifa.doctor.generated.resources.financesRefundReasonCancelled
-import shifa.doctor.generated.resources.financesRefundReasonComplaint
-import shifa.doctor.generated.resources.financesRefundReasonNotProvided
-import shifa.doctor.generated.resources.financesRefundReasonOvercharge
 import shifa.doctor.generated.resources.financesRefundRouteCard
 import shifa.doctor.generated.resources.financesRefundRouteClinic
 import shifa.doctor.generated.resources.financesRefundStateFailed
@@ -79,7 +75,6 @@ import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.ic_download_16
 import shifa.doctor.generated.resources.ic_upload_16
 import shifa.doctor.generated.resources.offlineActionUnavailable
-import shifa.doctor.generated.resources.other
 import shifa.doctor.generated.resources.patient
 import shifa.doctor.generated.resources.patientIdLabel
 import shifa.doctor.generated.resources.paymentRefunded
@@ -525,15 +520,8 @@ private fun refundLine(
     zone: String?,
 ): String {
     val amount = moneyText(r.amountMinor, r.currency).let { if (r.currency == null) it else "−$it" }
-    val reason =
-        when (r.reasonCode) {
-            "VISIT_CANCELLED" -> tr(Res.string.financesRefundReasonCancelled)
-            "SERVICE_NOT_PROVIDED" -> tr(Res.string.financesRefundReasonNotProvided)
-            "OVERCHARGE" -> tr(Res.string.financesRefundReasonOvercharge)
-            "PATIENT_COMPLAINT" -> tr(Res.string.financesRefundReasonComplaint)
-            "OTHER" -> tr(Res.string.other)
-            else -> null // an unknown code is ignored (CONTRACT.md)
-        }
+    // An unknown code is ignored (CONTRACT.md).
+    val reason = r.reasonCode?.let { code -> REFUND_REASONS.firstOrNull { it.first == code } }?.let { tr(it.second) }
     val route =
         when (r.route) {
             "CLINIC" -> tr(Res.string.financesRefundRouteClinic)
