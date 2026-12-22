@@ -775,3 +775,23 @@ rule of DENTAL-03 above.
   after a 5xx, the summary without paid and outstanding), `VisitSummaryPdfTest`. Screenshots `End_confirmRecordAnyway`,
   `Visit_planTotalsStale`.
 
+## DOC-13 · The booked service is already paid
+
+Built 2026-12-22 on `feature/finances-approvals` (finance plan DOC-13; backend open point O9). Not in the design.
+
+- **Why:** a visit's booked service can already be paid (in the app, or confirmed at the clinic). Without a hint staff
+  can charge it again in "Payment this visit" of the treatment-plan panel.
+- **Data:** `AppointmentDetail` (`GET /appointments/{id}`) gained `paymentRef`, `paymentChannel` and `serviceTitle`
+  (BE-W10). The visit screen reads them there; it never has a calendar row.
+- **Note** (`ui/visit/BookedPaid.kt`, `BookedPaidNote`): above the treatment-plan panel while the visit is open, when
+  `paymentStatus` is `PAID` and a `paymentRef` came: "Booked service (Consultation): paid, #PAY-12", or "Booked
+  service: paid, #PAY-12" without a title. A neutral `InfoNote`, text only: no link to Finances (a doctor without
+  Finances access sees this screen too), and it never hides or blocks the payment field (a visit can still need a
+  real extra charge).
+- Not shown for `PAY_IN_CLINIC`, `NOT_REQUIRED` or `REFUNDED`, nor when an older backend sends no `paymentRef`.
+- **Demo:** demo visits carry no payment reference, so the note does not show in demo mode; the preview and the golden
+  cover it.
+- **Tests:** `BookedPaidTest` (3: a paid visit with a reference; pay in clinic, free and refunded give nothing; a paid
+  visit without a reference gives nothing), `BookedPaidScreenshotTest` (`Visit_bookedPaid`). The other `Visit_*`
+  goldens did not change.
+

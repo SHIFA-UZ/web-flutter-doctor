@@ -340,3 +340,65 @@ Built 2026-11-07 (backend branch `feature/doctor-app-second-round`). Board DaVis
 - **Strings (B141–B161):** sentence case for clashing labels, real plurals instead of "(s)", the short timezone notice
   (screenshot `Calendar_mismatch`), Russian short months in genitive, no emoji in strings (StringsTest).
 
+
+## Finances in the appointment panel and the chip (DOC-5)
+
+Built 2026-12-22 on `feature/finances-approvals` (finance plan DOC-5; see `finances.md`). The server decides every
+action; the app has no role, status or date rule of its own.
+
+- **Row fields** (`CalendarEntryDto`, `CalendarEntry.Appointment`, BE-W10): `paymentChannel`, `paymentRef`,
+  `serviceTitle`, `paymentAmountMinor`, `paymentCurrency`, `clinicId` (the clinic that holds the visit's payment),
+  `canConfirmPayment`, `paymentNotCollected`. Missing on an older backend: false or null, so the actions hide.
+- **Chip** (`CalendarScreen.kt` `payment()`): `PAID` with channel `CLINIC` reads "Payment confirmed", other `PAID`
+  "Paid"; `REFUNDED` reads "Refunded" (it printed the raw code); a pay-in-clinic visit marked not collected reads "Not
+  collected".
+- **Panel** (`AppointmentPanel.kt`): the booked service and price, then
+  - "Approve payment" when `canConfirmPayment`, a clinic and a currency are known and the visit is not unverified: the
+    confirm sheet of `ConfirmPaymentSheet.kt`, source `appointment`;
+  - "Not collected" under the same rule while the visit is not marked yet (a marked visit can still be confirmed);
+  - "To payment" when the visit has a `paymentRef` and its `clinicId` is one of the user's finance clinics: Finances
+    opens on that clinic, History on that payment;
+  - "Add receipt" on a visit paid at the clinic, for users who may confirm payments in the payment's clinic
+    (`MyClinic.canConfirmPayments`): a receptionist adds the receipt here, as they cannot open Finances (D18).
+- **After a confirm** the row says "Payment confirmed" at once, the cached days around the visit are dropped
+  (`dropDaysAround`) and the day is read again. A failed receipt upload shows "The payment is confirmed, but the
+  receipt wasn't uploaded. Use Add receipt below to try again." (no mention of History). A 409
+  `PAYMENT_ALREADY_CONFIRMED` shows the "already marked as paid" warning; the refreshed row's own "To payment" is the
+  link.
+- **Unknown outcome:** after a confirm sheet closed with an unknown outcome the payment actions hide and the panel
+  says "We couldn't check this visit's payment…" with Retry, which reads the day again; the actions come back only when
+  that read holds the visit. The set of such visits lives in memory (`unverifiedVisits`, a `ponytail:` note): a panel
+  opened again on the visit keeps the lock, an app restart forgets it.
+- **403** from a sheet: the buttons hide and `me/clinics` is read again.
+- **Demo:** the colleague's calendar (Bobur) has visit 202 today at 10:30, pay in clinic, with every payment field.
+- **Tests:** `AppointmentPanelViewModelTest` (the actions by the server's flags, confirm, already paid, unverified and
+  its read, receipt, To payment); screenshots `Calendar_appointmentPanelPayInClinic`,
+  `Calendar_appointmentPanelPaymentConfirmed`, `Calendar_appointmentPanelNotCollected`,
+  `Calendar_appointmentPanelAlreadyPaid`.
+
+## Finances: a service when booking (DOC-11)
+
+Built 2026-12-22 on `feature/finances-approvals` (finance plan DOC-11, decision D7).
+
+- **Service (optional)** row in the booking form for a clinic visit only; picking video drops the service (the server
+  refuses a priced service on a video visit). The picker lists "No service" first, then "{name} · {price}".
+- **Where the list comes from:** on the doctor's own calendar the doctor's active services (`GET doctors/me/services`;
+  the price for the slot's location, else the general price; a priced service without either is left out); on a
+  colleague's calendar or for a staff booking the clinic's plan services for that doctor (`GET
+  treatment-plans/plan-services`; a catalogue row is sent as `catalogItemId`, a doctor-service row as `serviceId`). A
+  failed read hides the row: booking works as before.
+- **Preview:** "Price: {price}" with "The patient pays at the clinic. The payment is confirmed in Finances." or "Free:
+  no payment needed". The price is a preview only: the app never sends a price, the server snapshots its own.
+- **Request:** `POST /schedule/book` gains `serviceId` or `catalogItemId` (never both; null fields are left out, so a
+  booking without a service sends exactly what it sent before).
+- **Answer:** with a service the answer is read (`AppointmentsRepository.bookWithService`): when neither `serviceId`
+  nor `serviceTitle` came back (an older backend) the notice is "Booked, but the service was not saved with this
+  visit. No payment is due for it." instead of the success notice. A 400 with a service shows the general booking
+  failure and keeps the service chosen.
+- **Analytics:** `appointment_booked` gained `with_service`.
+- **Demo:** the booking answer names the service; a priced one (UZS only) joins the demo's Approvals. The demo's
+  "Consultation" has a USD price for location 1, so the form previews 20.00 USD there while the demo records
+  150 000 UZS.
+- **Tests:** `BookingViewModelTest` (the lists, the request fields, video, the not-saved notice, a failed read),
+  `AppointmentsRepositoryTest`; screenshots `Calendar_bookingService`, `Calendar_bookingServiceFree`,
+  `Calendar_bookingServicePicker`.
