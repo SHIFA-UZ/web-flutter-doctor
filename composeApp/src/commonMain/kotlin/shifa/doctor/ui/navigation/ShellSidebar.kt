@@ -51,7 +51,6 @@ import shifa.doctor.generated.resources.searchPatients
 import shifa.doctor.generated.resources.shifaIntelligence
 import shifa.doctor.generated.resources.signOut
 import shifa.doctor.generated.resources.talkWithAi
-import shifa.doctor.generated.resources.unreadBadge
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaDimens
 import shifa.doctor.ui.theme.ShifaRadius
@@ -247,10 +246,13 @@ private sealed interface SideEntry {
     ) : SideEntry
 }
 
-/** DaApp `webTabs`: doctors get every destination (Clinic with a clinic, Tasks once the plan is known); staff four. */
+/**
+ * DaApp `webTabs`: doctors get every destination (Clinic with a clinic, Finances with access, Tasks once the plan is
+ * known); staff their bar tabs.
+ */
 private fun sidebarEntries(state: ShellUiState): List<SideEntry> {
     fun item(tab: ShellTab) = SideEntry.Item(tab, state.count(tab))
-    if (state.staff) return listOf(ShellTab.Chat, ShellTab.Clinic, ShellTab.Notifications, ShellTab.Profile).map(::item)
+    if (state.staff) return state.barTabs.map(::item)
     return buildList {
         addAll(
             listOf(
@@ -268,6 +270,7 @@ private fun sidebarEntries(state: ShellUiState): List<SideEntry> {
         }
         add(SideEntry.Group(Res.string.navPractice))
         if (state.hasClinic == true) add(item(ShellTab.Clinic))
+        if (state.canFinances == true) add(item(ShellTab.Finances))
         add(item(ShellTab.Reports))
         add(item(ShellTab.Profile))
     }
@@ -282,7 +285,7 @@ private fun SideItem(
 ) {
     val label = tr(entry.tab.label)
     // "Chat, 3 unread" (flow 01/16 §8), as the bar says it.
-    val description = if (entry.count > 0) "$label, ${tr(Res.string.unreadBadge, entry.count)}" else label
+    val description = if (entry.count > 0) "$label, ${entry.tab.countText(entry.count)}" else label
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Box(

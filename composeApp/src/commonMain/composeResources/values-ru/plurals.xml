@@ -70,6 +70,48 @@
     <plurals name="discardTicks">
         <item quantity="other">Снять отметки с пунктов (%1$s)?</item>
     </plurals>
+    <plurals name="financesBucketSummary">
+        <item quantity="few">%1$s за %2$s оплаты</item>
+        <item quantity="many">%1$s за %2$s оплат</item>
+        <item quantity="one">%1$s за %2$s оплату</item>
+        <item quantity="other">%1$s за %2$s оплаты</item>
+    </plurals>
+    <plurals name="financesDoctorToApprove">
+        <item quantity="few">%1$s: %2$s оплаты на подтверждение</item>
+        <item quantity="many">%1$s: %2$s оплат на подтверждение</item>
+        <item quantity="one">%1$s: %2$s оплата на подтверждение</item>
+        <item quantity="other">%1$s: %2$s оплаты на подтверждение</item>
+    </plurals>
+    <plurals name="financesHistoryRange">
+        <item quantity="few">%1$s–%2$s из %3$s оплат · получено %4$s</item>
+        <item quantity="many">%1$s–%2$s из %3$s оплат · получено %4$s</item>
+        <item quantity="one">%1$s–%2$s из %3$s оплаты · получено %4$s</item>
+        <item quantity="other">%1$s–%2$s из %3$s оплат · получено %4$s</item>
+    </plurals>
+    <plurals name="financesPaymentsCount">
+        <item quantity="few">%1$s оплаты</item>
+        <item quantity="many">%1$s оплат</item>
+        <item quantity="one">%1$s оплата</item>
+        <item quantity="other">%1$s оплаты</item>
+    </plurals>
+    <plurals name="financesRefundsCount">
+        <item quantity="few">%1$s возврата</item>
+        <item quantity="many">%1$s возвратов</item>
+        <item quantity="one">%1$s возврат</item>
+        <item quantity="other">%1$s возврата</item>
+    </plurals>
+    <plurals name="financesShareOfCollected">
+        <item quantity="few">%1$s% от полученного · %2$s оплаты</item>
+        <item quantity="many">%1$s% от полученного · %2$s оплат</item>
+        <item quantity="one">%1$s% от полученного · %2$s оплата</item>
+        <item quantity="other">%1$s% от полученного · %2$s оплаты</item>
+    </plurals>
+    <plurals name="financesToApproveFoot">
+        <item quantity="few">%1$s оплаты в клинике по сегодняшний день</item>
+        <item quantity="many">%1$s оплат в клинике по сегодняшний день</item>
+        <item quantity="one">%1$s оплата в клинике по сегодняшний день</item>
+        <item quantity="other">%1$s оплаты в клинике по сегодняшний день</item>
+    </plurals>
     <plurals name="followUpTasksCount">
         <item quantity="few">%1$s задачи на контроль</item>
         <item quantity="many">%1$s задач на контроль</item>

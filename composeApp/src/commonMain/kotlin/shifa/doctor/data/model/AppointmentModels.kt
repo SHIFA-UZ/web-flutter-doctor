@@ -42,6 +42,10 @@ data class AppointmentDetail(
     val paymentStatus: String? = null,
     val paymentAmountMinor: Long? = null,
     val paymentCurrency: String? = null,
+    // Finances (BE-W10): the visit's payment reference (PAY-12), its channel (APP, CLINIC) and the booked service.
+    val paymentRef: String? = null,
+    val paymentChannel: String? = null,
+    val serviceTitle: String? = null,
     val signatureRequested: Boolean = false,
     val patientSignedAt: String? = null,
     val patientSignatureImageBase64: String? = null,

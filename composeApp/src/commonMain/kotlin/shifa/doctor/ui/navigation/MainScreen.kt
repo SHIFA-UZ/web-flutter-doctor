@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +71,7 @@ import shifa.doctor.generated.resources.clinicNavClinic
 import shifa.doctor.generated.resources.contactAndClinicAddress
 import shifa.doctor.generated.resources.document
 import shifa.doctor.generated.resources.extendedProfile
+import shifa.doctor.generated.resources.financesToApproveBadge
 import shifa.doctor.generated.resources.home
 import shifa.doctor.generated.resources.ic_bell_22
 import shifa.doctor.generated.resources.ic_calendar_22
@@ -87,9 +90,11 @@ import shifa.doctor.generated.resources.ic_tasks_22
 import shifa.doctor.generated.resources.ic_user_22
 import shifa.doctor.generated.resources.ic_users_22
 import shifa.doctor.generated.resources.ic_users_bold_22
+import shifa.doctor.generated.resources.ic_wallet_22
 import shifa.doctor.generated.resources.language
 import shifa.doctor.generated.resources.more
 import shifa.doctor.generated.resources.moreOptions
+import shifa.doctor.generated.resources.navFinances
 import shifa.doctor.generated.resources.navReports
 import shifa.doctor.generated.resources.needsProPlan
 import shifa.doctor.generated.resources.notifications
@@ -139,6 +144,7 @@ import shifa.doctor.ui.clinic.PlanDetailScreen
 import shifa.doctor.ui.clinic.PlanWizardScreen
 import shifa.doctor.ui.debug.DebugMenuScreen
 import shifa.doctor.ui.documents.DocumentViewerScreen
+import shifa.doctor.ui.finances.FinancesScreen
 import shifa.doctor.ui.forms.FormEditorScreen
 import shifa.doctor.ui.home.HomeActions
 import shifa.doctor.ui.home.HomeScreen
@@ -205,6 +211,7 @@ internal val ShellTab.label: StringResource
             ShellTab.Patients -> Res.string.patients
             ShellTab.Chat -> Res.string.chat
             ShellTab.Clinic -> Res.string.clinicNavClinic
+            ShellTab.Finances -> Res.string.navFinances
             ShellTab.Tasks -> Res.string.tasks
             ShellTab.Reports -> Res.string.navReports
             ShellTab.Notifications -> Res.string.notifications
@@ -219,6 +226,7 @@ internal val ShellTab.icon: DrawableResource
             ShellTab.Patients -> Res.drawable.ic_users_22
             ShellTab.Chat -> Res.drawable.ic_chat_22
             ShellTab.Clinic -> Res.drawable.ic_clinic_22
+            ShellTab.Finances -> Res.drawable.ic_wallet_22
             ShellTab.Tasks -> Res.drawable.ic_tasks_22
             ShellTab.Reports -> Res.drawable.ic_reports_22
             ShellTab.Notifications -> Res.drawable.ic_bell_22
@@ -490,7 +498,7 @@ fun MainScreenContent(
                                 it.selectedIcon,
                                 badge = count,
                                 // "Chat, 3 unread" (flow 01/16 §8); the badge itself is hidden from screen readers.
-                                description = if (count > 0) "$label, ${tr(Res.string.unreadBadge, count)}" else label,
+                                description = if (count > 0) "$label, ${it.countText(count)}" else label,
                                 avatar = avatar,
                                 avatarUrl = state.avatarUrl,
                             )
@@ -713,6 +721,14 @@ private fun RouteContent(
             } else if (route.tab == ShellTab.Reports && !staff) {
                 // REPORT-01: More → Reports, the tab's root.
                 Reports(shell, actions, onBack = null)
+            } else if (route.tab == ShellTab.Finances) {
+                // Finances (DOC-2): clinic admins, for doctor and staff accounts alike (no `!staff`).
+                FinancesScreen(
+                    home = { actions.select(shell.home) },
+                    openAppointment = { entry, scope ->
+                        actions.push(ShellRoute.Appointment(entry, currentInstant().toEpochMilliseconds(), scope))
+                    },
+                )
             } else {
                 TabPlaceholder(route.tab.label, route.tab.icon)
             }
@@ -1122,6 +1138,7 @@ internal fun MoreSheetContent(
         ShellTab.entries.filterNot { it.inBar }.forEach { tab ->
             when {
                 tab == ShellTab.Clinic && state.hasClinic != true -> Unit
+                tab == ShellTab.Finances && state.canFinances != true -> Unit
                 tab == ShellTab.Tasks && !state.canTasks ->
                     // Shown with its plan, not tappable, once the plan is known (D-03: nothing before that).
                     if (state.gate.known) {
@@ -1133,6 +1150,10 @@ internal fun MoreSheetContent(
                         tab.icon,
                         selected = state.tab == tab,
                         count = state.count(tab),
+                        description =
+                            state.count(tab).takeIf { tab == ShellTab.Finances && it > 0 }?.let {
+                                "${tr(tab.label)}, ${tab.countText(it)}"
+                            },
                     ) { actions.tapTab(tab, "more") }
             }
         }
@@ -1154,6 +1175,8 @@ private fun MoreRow(
     ai: Boolean = false,
     enabled: Boolean = true,
     count: Int = 0,
+    // The row's screen-reader text when its count needs words ("Finances, 4 to approve").
+    description: String? = null,
     onClick: () -> Unit,
 ) = Row(
     Modifier
@@ -1162,6 +1185,12 @@ private fun MoreRow(
         .clip(ShifaRadius.ControlMd)
         .background(if (selected) ShifaColors.Bg.SuccessSubtle else Color.Transparent)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .then(
+            description?.let {
+                    d ->
+                Modifier.semantics(mergeDescendants = true) { contentDescription = d }
+            } ?: Modifier,
+        )
         .padding(ShifaSize.S8),
     horizontalArrangement = Arrangement.spacedBy(ShifaSize.S12),
     verticalAlignment = Alignment.CenterVertically,
@@ -1219,8 +1248,15 @@ internal fun ShellUiState.count(tab: ShellTab): Int =
         ShellTab.Chat -> chatUnread
         ShellTab.Notifications -> notificationsUnread
         ShellTab.Tasks -> if (canTasks) activeTasks else 0
+        // The one place the approvals count becomes an Int; the badge shows the count only, never an amount.
+        ShellTab.Finances -> if (canFinances == true) approvalsCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
         else -> 0
     }
+
+/** What a tab's count means for screen readers: "3 unread", or for Finances "3 to approve". */
+@Composable
+internal fun ShellTab.countText(count: Int): String =
+    tr(if (this == ShellTab.Finances) Res.string.financesToApproveBadge else Res.string.unreadBadge, count)
 
 /** "99+" past 99 (flow 01/16 §8). */
 @Composable

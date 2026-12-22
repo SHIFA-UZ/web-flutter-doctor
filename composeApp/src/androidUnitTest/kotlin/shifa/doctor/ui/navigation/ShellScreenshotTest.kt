@@ -42,4 +42,15 @@ class ShellScreenshotTest {
     @Test
     @Config(qualifiers = "w1440dp-h960dp-mdpi")
     fun staffSidebar() = captureRoboImage("screenshots/Shell_staffSidebar.png") { ShellStaffSidebarPreview() }
+
+    @Test
+    @Config(qualifiers = "w1440dp-h960dp-mdpi")
+    fun sidebarFinances() = captureRoboImage("screenshots/Shell_sidebarFinances.png") { ShellSidebarFinancesPreview() }
+
+    @Test
+    @Config(qualifiers = "w402dp-h640dp-xhdpi")
+    fun moreFinances() = captureRoboImage("screenshots/Shell_moreFinances.png") { MoreSheetFinancesPreview() }
+
+    @Test
+    fun staffFinances() = captureRoboImage("screenshots/Shell_staffFinances.png") { ShellStaffFinancesPreview() }
 }

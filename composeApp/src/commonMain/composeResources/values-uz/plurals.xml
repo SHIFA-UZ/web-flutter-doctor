@@ -40,6 +40,27 @@
     <plurals name="discardTicks">
         <item quantity="other">Belgilangan %1$s ta band bekor qilinsinmi?</item>
     </plurals>
+    <plurals name="financesBucketSummary">
+        <item quantity="other">%2$s ta to'lovdan %1$s</item>
+    </plurals>
+    <plurals name="financesDoctorToApprove">
+        <item quantity="other">%1$s: %2$s ta to'lov tasdiqlanishi kerak</item>
+    </plurals>
+    <plurals name="financesHistoryRange">
+        <item quantity="other">%1$s–%2$s, jami %3$s ta to'lov · %4$s yig'ilgan</item>
+    </plurals>
+    <plurals name="financesPaymentsCount">
+        <item quantity="other">%1$s ta to'lov</item>
+    </plurals>
+    <plurals name="financesRefundsCount">
+        <item quantity="other">%1$s ta qaytarish</item>
+    </plurals>
+    <plurals name="financesShareOfCollected">
+        <item quantity="other">Yig'ilganning %1$s% · %2$s ta to'lov</item>
+    </plurals>
+    <plurals name="financesToApproveFoot">
+        <item quantity="other">Bugungacha klinikadagi %1$s ta to'lov</item>
+    </plurals>
     <plurals name="followUpTasksCount">
         <item quantity="other">%1$s kuzatuv vazifasi</item>
     </plurals>

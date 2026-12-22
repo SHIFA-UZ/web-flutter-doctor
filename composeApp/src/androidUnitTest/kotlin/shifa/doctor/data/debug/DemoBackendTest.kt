@@ -1,3 +1,5 @@
+@file:Suppress("ktlint:standard:max-line-length")
+
 package shifa.doctor.data.debug
 
 import com.google.common.truth.Truth.assertThat
@@ -12,7 +14,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.plus
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
@@ -1045,6 +1049,340 @@ class DemoBackendTest {
                 appointments.cancel(101, shifa.doctor.data.appointments.CancelReason.PATIENT_REQUEST).isSuccess,
             ).isTrue()
             assertThat(appointments.noShow(101, notify = true).isSuccess).isTrue()
+            assertThat(forwarded).isEmpty()
+        }
+
+    // ----- Finances (DOC-2) -----
+
+    private val finances = shifa.doctor.data.finance.FinancesRepository { client }
+    private val tashkentToday = shifa.doctor.utils.PracticeClock("Asia/Tashkent").today()
+
+    private suspend fun book(json: String) =
+        apiCall<JsonObject> {
+            client.post(ApiConfig.Endpoints.SCHEDULE_BOOK) {
+                contentType(ContentType.Application.Json)
+                setBody(json)
+            }
+        }.getOrThrow()
+
+    private fun bookingAt(
+        extra: String,
+        hour: Int = 9,
+    ) =
+        """{"startAt":"${tashkentToday}T0$hour:00:00+05:00","slotMinutes":30,"patientId":12,"isVideo":false,"reason":null,"location":null$extra}"""
+
+    private suspend fun confirm(
+        id: Long,
+        amount: Long,
+        note: String? = null,
+    ) = finances.confirmPayment(
+        1,
+        id,
+        shifa.doctor.data.model.ConfirmPaymentRequest(amount, "CASH", "UZS", note = note),
+        newIdempotencyKey(),
+    )
+
+    @Test
+    fun `the demo clinic may open Finances`() =
+        runTest {
+            val clinic =
+                shifa.doctor.data.clinics.ClinicsRepository({ client }, com.russhwolf.settings.MapSettings(), { "u" })
+                    .mine()
+                    .getOrThrow()
+                    .single()
+            assertThat(clinic.canAccessFinances).isTrue()
+            assertThat(clinic.canConfirmPayments).isTrue()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `demo approvals have one overdue group and totals per currency`() =
+        runTest {
+            val a = finances.approvals(1, "ALL", null, null, null, 0).getOrThrow()
+            assertThat(
+                a.rows.map { it.appointmentId },
+            ).containsExactly(9001L, 9002L, 9003L, 202L, 9004L, 9005L).inOrder()
+            assertThat(a.groups.filter { it.bucket == "OVERDUE" }.single().clinicDay).isNull()
+            assertThat(a.groups.single { it.bucket == "OVERDUE" }.count).isEqualTo(2L)
+            assertThat(a.groups.map { it.bucket }).containsExactly("OVERDUE", "TODAY", "TOMORROW", "LATER").inOrder()
+            assertThat(a.totals.single().currency).isEqualTo("UZS")
+            assertThat(a.totals.single().amountMinor).isEqualTo(a.rows.sumOf { it.priceMinor })
+            assertThat(a.counts.today).isEqualTo(2L)
+            assertThat(
+                a.rows.filter { it.canConfirm }.map { it.appointmentId },
+            ).containsExactly(9001L, 9002L, 9003L, 202L)
+            assertThat(finances.approvals(1, "UPCOMING", null, null, null, 0).getOrThrow().rows).hasSize(2)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `confirming a demo approval moves it to the history, lowers the count and adds it to the old payments list and dashboard`() =
+        runTest {
+            val old = shifa.doctor.data.finance.FinanceRepository { client }
+            val revenue = old.dashboard(1, null).getOrThrow().totalRevenueMinor
+            assertThat(finances.approvalsCount(1).getOrThrow()).isEqualTo(4L)
+            val done = confirm(9001, 15_000_000).getOrThrow()
+            assertThat(done.paymentRef).isEqualTo("PAY-115")
+            assertThat(finances.approvalsCount(1).getOrThrow()).isEqualTo(3L)
+            val history = finances.history(1, null, null, null, null, "all", "paidAt", "desc", 0, 12).getOrThrow()
+            assertThat(history.rows.first().ref).isEqualTo("PAY-115")
+            assertThat(history.total).isEqualTo(15L)
+            assertThat(old.payments(1).getOrThrow().first().linkedAppointmentId).isEqualTo(9001L)
+            assertThat(old.dashboard(1, null).getOrThrow().totalRevenueMinor).isEqualTo(revenue + 15_000_000)
+            val today = finances.approvals(1, "ALL", null, null, null, 0).getOrThrow()
+            assertThat(today.confirmedToday.single().paymentRef).isEqualTo("PAY-115")
+            assertThat(today.confirmedTodayCount).isEqualTo(1L)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `confirming the same demo visit again answers already confirmed with the reference the first confirm was given`() =
+        runTest {
+            val ref = confirm(9002, 30_000_000).getOrThrow().paymentRef
+            val again = confirm(9002, 30_000_000).exceptionOrNull() as ApiException
+            assertThat(again.code).isEqualTo("PAYMENT_ALREADY_CONFIRMED")
+            assertThat(again.paymentRef).isEqualTo(ref)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo visit that is too early answers 409 PAYMENT_TOO_EARLY`() =
+        runTest {
+            val e = confirm(9004, 10_000_000).exceptionOrNull() as ApiException
+            assertThat(e.status).isEqualTo(409)
+            assertThat(e.code).isEqualTo("PAYMENT_TOO_EARLY")
+            assertThat((confirm(424242, 1).exceptionOrNull() as ApiException).status).isEqualTo(404)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a different amount without a note answers PAYMENT_NOTE_REQUIRED`() =
+        runTest {
+            assertThat(
+                (confirm(9002, 25_000_000).exceptionOrNull() as ApiException).code,
+            ).isEqualTo("PAYMENT_NOTE_REQUIRED")
+            assertThat(confirm(9002, 25_000_000, note = "Discount").isSuccess).isTrue()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `not collected removes the demo approval without a payment and it can still be confirmed`() =
+        runTest {
+            assertThat(finances.notCollected(1, 202, "Left without paying").isSuccess).isTrue()
+            assertThat(finances.approvals(1, "ALL", null, null, null, 0).getOrThrow().rows.map { it.appointmentId })
+                .doesNotContain(202L)
+            assertThat(finances.history(1, null, null, null, null, "all", "paidAt", "desc", 0, 12).getOrThrow().total)
+                .isEqualTo(14L)
+            val day =
+                shifa.doctor.data.calendar.CalendarRepository({ client })
+                    .day(shifa.doctor.data.calendar.DayKey(tashkentToday, 22)).getOrThrow()
+            val visit =
+                day.filterIsInstance<shifa.doctor.data.model.CalendarEntry.Appointment>().single {
+                    it.appointmentId == 202L
+                }
+            assertThat(visit.paymentNotCollected).isTrue()
+            assertThat(visit.canConfirmPayment).isTrue()
+            assertThat(confirm(202, 30_000_000).isSuccess).isTrue()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `the colleague's demo calendar shows visit 202 today with its payment fields`() =
+        runTest {
+            val calendar = shifa.doctor.data.calendar.CalendarRepository({ client })
+
+            suspend fun visit() =
+                calendar.day(shifa.doctor.data.calendar.DayKey(tashkentToday, 22), force = true).getOrThrow()
+                    .filterIsInstance<shifa.doctor.data.model.CalendarEntry.Appointment>()
+                    .single { it.appointmentId == 202L }
+            val before = visit()
+            assertThat(before.paymentStatus).isEqualTo("PAY_IN_CLINIC")
+            assertThat(before.canConfirmPayment).isTrue()
+            assertThat(before.clinicId).isEqualTo(1L)
+            assertThat(before.paymentAmountMinor).isEqualTo(30_000_000L)
+            assertThat(before.paymentCurrency).isEqualTo("UZS")
+            assertThat(before.serviceTitle).isEqualTo("Cleaning")
+            val ref = confirm(202, 30_000_000).getOrThrow().paymentRef
+            val after = visit()
+            assertThat(after.paymentStatus).isEqualTo("PAID")
+            assertThat(after.paymentChannel).isEqualTo("CLINIC")
+            assertThat(after.paymentRef).isEqualTo(ref)
+            assertThat(after.canConfirmPayment).isFalse()
+            // Another day keeps the free slot.
+            val tomorrow = tashkentToday.plus(1, kotlinx.datetime.DateTimeUnit.DAY)
+            assertThat(
+                calendar.day(shifa.doctor.data.calendar.DayKey(tomorrow, 22)).getOrThrow()
+                    .filterIsInstance<shifa.doctor.data.model.CalendarEntry.Appointment>().map { it.appointmentId },
+            ).containsExactly(201L)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo refund lowers what can be refunded and one above the rest answers 409 CONFLICT`() =
+        runTest {
+            val before = finances.payment(1, "PAY-101").getOrThrow()
+            assertThat(before.refundableMinor).isGreaterThan(5_000_000L)
+            assertThat(
+                finances.refund(
+                    1,
+                    "PAY-101",
+                    shifa.doctor.data.model.RefundRequest(5_000_000, "CLINIC"),
+                    newIdempotencyKey(),
+                ).isSuccess,
+            ).isTrue()
+            val after = finances.payment(1, "PAY-101").getOrThrow()
+            assertThat(after.refundableMinor).isEqualTo(before.refundableMinor - 5_000_000)
+            assertThat(after.status).isEqualTo("PARTIALLY_REFUNDED")
+            assertThat(after.refunds.last().status).isEqualTo("REFUNDED")
+            val e =
+                finances.refund(
+                    1,
+                    "PAY-101",
+                    shifa.doctor.data.model.RefundRequest(after.refundableMinor + 1, "CLINIC"),
+                    newIdempotencyKey(),
+                )
+                    .exceptionOrNull() as ApiException
+            assertThat(e.code).isEqualTo("CONFLICT")
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `demo history answers a page object with totals per currency for the filtered set, and the period's bounds for every period but all`() =
+        runTest {
+            suspend fun page(query: String) =
+                apiCall<JsonObject> { client.get("clinics/1/finance/payment-history?$query") }.getOrThrow()
+            val all = page("page=0&size=5&period=all&sort=paidAt&dir=desc")
+            assertThat(all["totalElements"]!!.jsonPrimitive.content).isEqualTo("14")
+            assertThat(all["totalPages"]!!.jsonPrimitive.content).isEqualTo("3")
+            assertThat(all["from"]).isEqualTo(kotlinx.serialization.json.JsonNull)
+            assertThat(all["to"]).isEqualTo(kotlinx.serialization.json.JsonNull)
+            listOf("mtd", "30d", "3m", "6m").forEach {
+                val p = page("page=0&size=5&period=$it")
+                listOf("from", "to").forEach { key -> kotlinx.datetime.Instant.parse(p[key]!!.jsonPrimitive.content) }
+            }
+            // Totals cover the filtered set, not the page.
+            val all6 = finances.history(1, null, "CLINIC", null, null, "all", "amount", "asc", 0, 12).getOrThrow()
+            val clinic = finances.history(1, null, "CLINIC", null, null, "all", "amount", "asc", 0, 2).getOrThrow()
+            assertThat(clinic.total).isEqualTo(6L)
+            assertThat(clinic.rows).hasSize(2)
+            assertThat(all6.rows.map { it.amountMinor }).isInOrder()
+            assertThat(clinic.totals.single().collectedMinor).isEqualTo(all6.rows.sumOf { it.collectedMinor })
+            assertThat(
+                finances.history(1, "#PAY-103", null, null, null, "all", "paidAt", "desc", 0, 12).getOrThrow().rows.single().ref,
+            )
+                .isEqualTo("PAY-103")
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo payment detail carries its events`() =
+        runTest {
+            val detail = apiCall<JsonObject> { client.get("clinics/1/finance/payment-history/PAY-102") }.getOrThrow()
+            assertThat(detail["events"]!!.jsonArray.map { it.jsonObject["type"]!!.jsonPrimitive.content })
+                .containsExactly("PAID", "CONFIRMED", "REFUNDED")
+                .inOrder()
+            assertThat(finances.payment(1, "PAY-999").exceptionOrNull()).isInstanceOf(ApiException.NotFound::class.java)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo receipt can be uploaded and read back`() =
+        runTest {
+            assertThat(finances.receipt(1, "PAY-109").exceptionOrNull()).isInstanceOf(ApiException.NotFound::class.java)
+            val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3)
+            assertThat(
+                finances.attachReceipt(
+                    1,
+                    "PAY-109",
+                    shifa.doctor.data.documents.UploadFile(bytes, "r.png", "image/png"),
+                ).isSuccess,
+            ).isTrue()
+            assertThat(finances.receipt(1, "PAY-109").getOrThrow()).isEqualTo(bytes)
+            assertThat(finances.payment(1, "PAY-109").getOrThrow().receipt?.contentType).isEqualTo("image/png")
+            assertThat(finances.receipt(1, "PAY-104").getOrThrow().decodeToString()).startsWith("%PDF")
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `demo insights have 5 weekly buckets for 30d and 6 monthly for 6m`() =
+        runTest {
+            val weeks = finances.insights(1, "30d", null, null, null).getOrThrow()
+            assertThat(weeks.trend).hasSize(5)
+            assertThat(weeks.period.bucket).isEqualTo("WEEK")
+            assertThat(weeks.currency).isEqualTo("UZS")
+            assertThat(weeks.trend.sumOf { it.collectedMinor }).isEqualTo(weeks.collected.collectedMinor)
+            val months = finances.insights(1, "6m", null, null, null).getOrThrow()
+            assertThat(months.trend).hasSize(6)
+            assertThat(months.period.bucket).isEqualTo("MONTH")
+            assertThat(months.collected.paymentCount).isEqualTo(14L)
+            assertThat(months.busiestWeekday).isNotNull()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `demo insights follow the doctor and channel filters and a refund made in this session`() =
+        runTest {
+            val all = finances.insights(1, "6m", null, null, null).getOrThrow()
+            val clinic = finances.insights(1, "6m", null, "CLINIC", null).getOrThrow()
+            assertThat(clinic.collected.paymentCount).isEqualTo(6L)
+            assertThat(clinic.app.collectedMinor).isEqualTo(0L)
+            assertThat(finances.insights(1, "6m", 22, null, null).getOrThrow().byDoctor.items.map { it.doctorId })
+                .containsExactly(22L)
+            finances.refund(
+                1,
+                "PAY-101",
+                shifa.doctor.data.model.RefundRequest(1_000_000, "CLINIC"),
+                newIdempotencyKey(),
+            )
+            val after = finances.insights(1, "6m", null, null, null).getOrThrow()
+            assertThat(after.collected.collectedMinor).isEqualTo(all.collected.collectedMinor - 1_000_000)
+            assertThat(after.collected.refundCount).isEqualTo(all.collected.refundCount + 1)
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo booking with a priced service or catalogue item appears in approvals and one without does not`() =
+        runTest {
+            val before = finances.approvals(1, "ALL", null, null, null, 0).getOrThrow().rows.size
+            book(bookingAt(""","serviceId":3"""))
+            book(bookingAt(""","catalogItemId":1""", hour = 8))
+            book(bookingAt(""))
+            book(bookingAt(""","serviceId":1""")) // free
+            val rows = finances.approvals(1, "ALL", null, null, null, 0).getOrThrow().rows
+            assertThat(rows).hasSize(before + 2)
+            assertThat(rows.filter { it.appointmentId > 9100 }.map { it.serviceTitle })
+                .containsExactly("Root canal treatment", "Cleaning")
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `the demo booking answer names the service, and an answer for a booking without one is empty`() =
+        runTest {
+            val named = book(bookingAt(""","serviceId":3"""))
+            assertThat(named["serviceTitle"]!!.jsonPrimitive.content).isEqualTo("Cleaning")
+            assertThat(named["serviceId"]!!.jsonPrimitive.content).isEqualTo("3")
+            val item = book(bookingAt(""","catalogItemId":1"""))
+            assertThat(item["serviceTitle"]!!.jsonPrimitive.content).isEqualTo("Root canal treatment")
+            assertThat(item["serviceId"]).isNull()
+            assertThat(book(bookingAt(""))).isEmpty()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo booking of the consultation at location 1 is priced in UZS`() =
+        runTest {
+            book(bookingAt(""","serviceId":2,"locationId":1"""))
+            val row =
+                finances.approvals(
+                    1,
+                    "ALL",
+                    null,
+                    null,
+                    null,
+                    0,
+                ).getOrThrow().rows.single { it.appointmentId > 9100 }
+            assertThat(row.currency).isEqualTo("UZS")
+            assertThat(row.priceMinor).isEqualTo(15_000_000L)
             assertThat(forwarded).isEmpty()
         }
 }

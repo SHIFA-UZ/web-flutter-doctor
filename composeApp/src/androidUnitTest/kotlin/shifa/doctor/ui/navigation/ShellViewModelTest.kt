@@ -53,6 +53,10 @@ class ShellViewModelTest {
     private val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var chat = 1
     private var notifications = 140
+    private var approvals = 4L
+    private var countDown = false
+    private val countPaths = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val finances by lazy { shifa.doctor.data.finance.FinancesRepository { client } }
     private val client by lazy {
         createHttpClient(
             { null },
@@ -61,6 +65,10 @@ class ShellViewModelTest {
                 val body =
                     if (req.url.encodedPath.endsWith("me/clinics")) {
                         clinics
+                    } else if (req.url.encodedPath.endsWith("approvals/count")) {
+                        countPaths += req.url.encodedPath
+                        if (countDown) return@MockEngine respond("{}", HttpStatusCode.InternalServerError)
+                        """{"count":${approvals++}}"""
                     } else if (req.url.encodedPath.endsWith("messages/unread-count")) {
                         """{"count":${chat++}}"""
                     } else if (req.url.encodedPath.endsWith("unread/count")) {
@@ -85,6 +93,7 @@ class ShellViewModelTest {
 
     @After fun tearDown() {
         created.stopAll()
+        shifa.doctor.ui.finances.FinancesFocus.pending.value = null
         Dispatchers.resetMain()
     }
 
@@ -96,14 +105,14 @@ class ShellViewModelTest {
     private fun vm(
         staff: Boolean = false,
         startPath: String? = null,
+        clinicsRepo: ClinicsRepository = ClinicsRepository({ client }, com.russhwolf.settings.MapSettings(), { "u1" }),
     ) = ShellViewModel(
         staff,
         profile,
-        ClinicsRepository({
-            client
-        }, com.russhwolf.settings.MapSettings(), { "u1" }),
+        clinicsRepo,
         BadgesRepository { client },
         startPath = startPath,
+        finances = finances,
         tracker = tracker,
     ) { scheduleReads++ }.also { created += it }
 
@@ -612,5 +621,134 @@ class ShellViewModelTest {
         assertThat(
             ShellEvents.PushOpened("GENERAL", "inbox").properties,
         ).containsExactly("type", "GENERAL", "routed_to", "inbox")
+    }
+
+    // ----- Finances (DOC-2) -----
+
+    private val admin = """[{"clinicId":1,"name":"Shifa Demo Clinic","canAccessFinances":true}]"""
+
+    @Test
+    fun `Finances is listed only when a clinic allows it`() {
+        mapOf(admin to true, """[{"clinicId":1,"canAccessFinances":false}]""" to false, """[{"clinicId":1}]""" to false)
+            .forEach { (list, listed) ->
+                clinics = list
+                val classToTest = vm()
+                classToTest.settle()
+                waitFor { classToTest.state.value.canFinances != null }
+                assertThat(classToTest.state.value.canFinances).isEqualTo(listed)
+            }
+    }
+
+    @Test
+    fun `a staff account that is a clinic admin gets Finances in its bar and sidebar, a receptionist does not`() {
+        clinics = admin
+        val classToTest = vm(staff = true)
+        waitFor { classToTest.state.value.canFinances == true }
+        assertThat(classToTest.state.value.barTabs)
+            .containsExactly(
+                ShellTab.Chat,
+                ShellTab.Clinic,
+                ShellTab.Finances,
+                ShellTab.Notifications,
+                ShellTab.Profile,
+            )
+            .inOrder()
+        clinics = """[{"clinicId":1,"name":"Shifa Demo Clinic","membershipRole":"RECEPTIONIST","canConfirmPayments":true}]"""
+        val receptionist = vm(staff = true)
+        waitFor { receptionist.state.value.canFinances == false }
+        assertThat(receptionist.state.value.barTabs).doesNotContain(ShellTab.Finances)
+    }
+
+    @Test
+    fun `a staff address to Finances opens it with access and lands on Clinic without`() {
+        clinics = admin
+        val classToTest = vm(staff = true, startPath = "/finances")
+        waitFor { classToTest.state.value.startApplied }
+        assertThat(classToTest.state.value.tab).isEqualTo(ShellTab.Finances)
+        clinics = """[{"clinicId":1,"name":"Shifa Demo Clinic"}]"""
+        val without = vm(staff = true, startPath = "/finances")
+        waitFor { without.state.value.startApplied }
+        assertThat(without.state.value.tab).isEqualTo(ShellTab.Clinic)
+    }
+
+    @Test
+    fun `switching to another clinic that allows Finances reads that clinic's count`() {
+        clinics = """[{"clinicId":1,"name":"A","canAccessFinances":true},{"clinicId":2,"name":"B","canAccessFinances":true}]"""
+        val repo = ClinicsRepository({ client }, com.russhwolf.settings.MapSettings(), { "u1" })
+        val classToTest = vm(clinicsRepo = repo)
+        classToTest.settle()
+        waitFor { classToTest.state.value.approvalsCount == 4L }
+        repo.select(2)
+        waitFor { classToTest.state.value.approvalsCount == 5L }
+        assertThat(classToTest.state.value.approvalsCount).isEqualTo(5L)
+        assertThat(
+            countPaths.map { it.substringAfter("clinics/").substringBefore('/') },
+        ).containsAtLeast("1", "2").inOrder()
+    }
+
+    @Test
+    fun `a doctor with a clinic but no access can reach Finances by address and a doctor without a clinic lands on Home`() {
+        val classToTest = vm(startPath = "/finances")
+        classToTest.settle()
+        waitFor { classToTest.state.value.startApplied }
+        assertThat(classToTest.state.value.tab).isEqualTo(ShellTab.Finances)
+        assertThat(classToTest.state.value.canFinances).isFalse() // reachable, not listed
+        clinics = "[]"
+        val solo = vm(startPath = "/finances")
+        solo.settle()
+        waitFor { solo.state.value.startApplied }
+        assertThat(solo.state.value.tab).isEqualTo(ShellTab.Home)
+    }
+
+    @Test
+    fun `the approvals count is read when allowed, again on resume and after a change, and a failure keeps it`() {
+        clinics = admin
+        val classToTest = vm()
+        classToTest.settle()
+        waitFor { classToTest.state.value.approvalsCount == 4L }
+        classToTest.onResume()
+        waitFor { classToTest.state.value.approvalsCount == 5L }
+        finances.touch()
+        waitFor { classToTest.state.value.approvalsCount == 6L }
+        countDown = true
+        val asked = countPaths.size
+        classToTest.onResume()
+        waitFor { countPaths.size > asked }
+        Thread.sleep(50)
+        assertThat(classToTest.state.value.approvalsCount).isEqualTo(6L)
+    }
+
+    @Test
+    fun `an address with a payment reference opens Finances with that payment`() {
+        clinics = admin
+        // Nothing consumes the target here (no Finances page), so it stays for the page to take.
+        val classToTest = vm(startPath = "/finances/PAY-12")
+        classToTest.settle()
+        waitFor { classToTest.state.value.startApplied }
+        assertThat(classToTest.state.value.tab).isEqualTo(ShellTab.Finances)
+        assertThat(shifa.doctor.ui.finances.FinancesFocus.pending.value)
+            .isEqualTo(shifa.doctor.ui.finances.FinancesTarget.Payment("PAY-12"))
+        assertThat(shellPath(classToTest.state.value)).isEqualTo("/finances")
+    }
+
+    @Test
+    fun `a link into Finances opens its root, over anything open there, and none is left for a doctor without a clinic`() {
+        clinics = admin
+        val classToTest = vm()
+        classToTest.settle()
+        waitFor { classToTest.state.value.canFinances == true }
+        classToTest.select(ShellTab.Finances)
+        classToTest.push(ShellRoute.Search(1))
+        classToTest.select(ShellTab.Home)
+        shifa.doctor.ui.finances.FinancesFocus.pending.value = shifa.doctor.ui.finances.FinancesTarget.Approval(7, 1)
+        waitFor { classToTest.state.value.tab == ShellTab.Finances }
+        assertThat(classToTest.state.value.stack).containsExactly(ShellRoute.Root(ShellTab.Finances))
+        shifa.doctor.ui.finances.FinancesFocus.pending.value = null
+        clinics = "[]"
+        val solo = vm(startPath = "/finances/PAY-12")
+        solo.settle()
+        waitFor { solo.state.value.startApplied }
+        assertThat(solo.state.value.tab).isEqualTo(ShellTab.Home)
+        assertThat(shifa.doctor.ui.finances.FinancesFocus.pending.value).isNull()
     }
 }

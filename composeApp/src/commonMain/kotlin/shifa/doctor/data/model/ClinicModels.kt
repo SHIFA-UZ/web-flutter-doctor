@@ -16,6 +16,10 @@ data class MyClinic(
     val isPracticeClinic: Boolean = false,
     val defaultDoctorRevenueSharePercent: Int? = null,
     val canManageFinanceSettings: Boolean = false,
+    // Finances (BE-W4): OWNER or CLINIC_ADMIN may open it; those and RECEPTIONIST may confirm a payment. The server
+    // decides; absent (older backend) = false.
+    val canAccessFinances: Boolean = false,
+    val canConfirmPayments: Boolean = false,
 )
 
 /** A member's role in a clinic (09 §1.5); anything new reads as [Unknown], which may do nothing. */

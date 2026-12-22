@@ -26,6 +26,8 @@ import shifa.doctor.data.calendar.changed
 import shifa.doctor.data.chat.ChatReads
 import shifa.doctor.data.clinics.ClinicsRepository
 import shifa.doctor.data.clinics.clinicsRepository
+import shifa.doctor.data.finance.FinancesRepository
+import shifa.doctor.data.finance.financesRepository
 import shifa.doctor.data.forms.Icd10Hit
 import shifa.doctor.data.model.AppNotification
 import shifa.doctor.data.model.CalendarEntry
@@ -44,6 +46,8 @@ import shifa.doctor.data.tracking.Tracking
 import shifa.doctor.data.tracking.events.ShellEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.tasksNotOnPlan
+import shifa.doctor.ui.finances.FinancesFocus
+import shifa.doctor.ui.finances.FinancesTarget
 import shifa.doctor.ui.notifications.NotificationGo
 import shifa.doctor.ui.notifications.NotificationOpener
 import shifa.doctor.ui.notifications.trackTarget
@@ -66,6 +70,7 @@ enum class ShellTab(
     Patients("patients", true),
     Chat("chat", true),
     Clinic("clinic", false),
+    Finances("finances", false),
     Tasks("tasks", false),
     Reports("reports", false),
     Notifications("notifications", false),
@@ -290,11 +295,22 @@ data class ShellUiState(
     // A6: the start tab (or web address) has been applied, read or not; until then no screen view, or every launch
     // would first send Home's (Clinic's for staff).
     val startApplied: Boolean = false,
+    // Finances (DOC-2): null until `me/clinics` answers; listed only when true (the server's `canAccessFinances`),
+    // for doctor and staff accounts alike. The badge is the finance clinic's approvals count.
+    val canFinances: Boolean? = null,
+    val approvalsCount: Long = 0,
 ) {
     val home: ShellTab get() = if (staff) ShellTab.Clinic else ShellTab.Home
 
     val barTabs: List<ShellTab> get() =
-        if (staff) STAFF_TABS else ShellTab.entries.filter { it.inBar }
+        if (staff) {
+            // A staff clinic admin gets Finances after Clinic (five tabs); every other staff account four.
+            STAFF_TABS.flatMap {
+                if (it == ShellTab.Clinic && canFinances == true) listOf(it, ShellTab.Finances) else listOf(it)
+            }
+        } else {
+            ShellTab.entries.filter { it.inBar }
+        }
 
     val stack: List<ShellRoute> get() = stacks[tab] ?: listOf(ShellRoute.Root(tab))
     val route: ShellRoute get() = stack.last()
@@ -384,6 +400,7 @@ private val ShellTab.screen: TrackScreen
             ShellTab.Patients -> TrackScreen.Patients
             ShellTab.Chat -> TrackScreen.Chat
             ShellTab.Clinic -> TrackScreen.Clinic
+            ShellTab.Finances -> TrackScreen.Finances
             ShellTab.Tasks -> TrackScreen.Tasks
             ShellTab.Reports -> TrackScreen.Reports
             ShellTab.Notifications -> TrackScreen.Notifications
@@ -407,6 +424,7 @@ class ShellViewModel(
     private val profileWaitMs: Long = PROFILE_WAIT_MS,
     // WEB-10: the web address the app was opened at, applied instead of the saved start tab.
     private val startPath: String? = browserPath(),
+    private val finances: FinancesRepository = financesRepository,
     // Before [scheduleRefresh], not last: the tests pass that as a trailing lambda (03-developer-guide.md §3).
     private val tracker: Tracker = Tracking,
     // Leaving Shifa Intelligence: bookings, moves and cancellations made in the chat change the schedule, so today's
@@ -419,6 +437,10 @@ class ShellViewModel(
     private var followUpsRefresh: Job? = null
     private var notificationsRefresh: Job? = null
     private var resumeRefresh: Job? = null
+
+    // Finances: the clinic the badge counts for, and the read still out.
+    private var badgeClinic: Long? = null
+    private var approvalsRefresh: Job? = null
 
     private val _state = MutableStateFlow(ShellUiState(staff = staff))
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
@@ -439,8 +461,27 @@ class ShellViewModel(
     init {
         // CLINIC-01: the Clinic entry follows every read of the memberships (the workspace's too), not only the shell's.
         viewModelScope.launch {
-            clinics.state.collect { s -> if (s.known && !staff) _state.update { it.copy(hasClinic = s.hasWorkspace) } }
+            clinics.state.collect { s ->
+                // Another account's list (before this sign-in's read) never decides anything.
+                if (!s.known || !clinics.isCurrent) return@collect
+                _state.update {
+                    it.copy(
+                        hasClinic = if (staff) it.hasClinic else s.hasWorkspace,
+                        canFinances = s.financeClinic != null,
+                    )
+                }
+                // Another finance clinic (a switch, access gained): its count, not the other clinic's.
+                if (s.financeClinic?.clinicId != badgeClinic) {
+                    badgeClinic = s.financeClinic?.clinicId
+                    _state.update { it.copy(approvalsCount = 0) }
+                    refreshApprovals()
+                }
+            }
         }
+        viewModelScope.launch { finances.changed.drop(1).collect { refreshApprovals() } }
+        // A link into Finances (the appointment panel, a web address): the tab opens, the page takes the target.
+        // At its root: the page under a screen pushed over it earlier takes the target.
+        viewModelScope.launch { FinancesFocus.pending.filterNotNull().collect { openFinances() } }
         // CHAT-07: a conversation read in the thread or the list drops the Chat badge at once.
         // NOTIF-02: read in the inbox, the bell's count again.
         viewModelScope.launch { NotificationReads.changed.collect { refreshNotifications() } }
@@ -463,8 +504,12 @@ class ShellViewModel(
             if (staff) {
                 val me = profile.meProfile().getOrNull()
                 _state.update { it.copy(avatarUrl = me?.photoUrl, hasClinic = true) }
+                // Always read: Finances follows the clinics' access (a staff account can be a clinic admin), and a web
+                // address to /finances is judged with it known.
+                val mine = clinics.mine().getOrNull()
+                _state.update { it.copy(canFinances = mine?.any { c -> c.canAccessFinances } ?: false) }
                 // Their times (chat, notifications) are shown in their own zone, else their clinic's: never UTC.
-                profile.staffZone(me?.timeZone ?: clinics.mine().getOrNull()?.firstOrNull()?.timeZone)
+                profile.staffZone(me?.timeZone ?: mine?.firstOrNull()?.timeZone)
                 if (!switched) startPath?.let(::openPath)
                 _state.update { it.copy(startApplied = true) }
                 return@launch
@@ -545,7 +590,8 @@ class ShellViewModel(
         ShellNotice.dismissSuccess()
         val s0 = _state.value
         val unknownGate =
-            (tab == ShellTab.Tasks && !s0.gate.known) || (tab == ShellTab.Clinic && s0.hasClinic == null)
+            (tab == ShellTab.Tasks && !s0.gate.known) ||
+                ((tab == ShellTab.Clinic || tab == ShellTab.Finances) && s0.hasClinic == null)
         if (!s0.staff && unknownGate) {
             pending = tab
             return closeMore()
@@ -605,6 +651,20 @@ class ShellViewModel(
         }
     }
 
+    /** The Finances tab at its root, whatever it had open (a link into Finances); Home when it can't open. */
+    private fun openFinances() {
+        switched = true
+        ShellNotice.dismissSuccess()
+        _state.update { s ->
+            s.copy(
+                stacks = s.stacks - ShellTab.Finances,
+                tab = clamp(ShellTab.Finances, s),
+                moreOpen = false,
+                intelligence = false,
+            )
+        }
+    }
+
     /** The Calendar tab at its root, whatever it had open (the inbox's "Open Calendar", flow 07/08 §7). */
     fun openCalendar() {
         switched = true
@@ -656,6 +716,11 @@ class ShellViewModel(
         if (_state.value.staff && tab !in _state.value.barTabs) return false
         val id = parts.getOrNull(1)?.toLongOrNull()
         val opened = currentInstant().toEpochMilliseconds()
+        // "/finances/PAY-12": that payment in History (the address itself stays "/finances").
+        // Only when the page can open: an unused target would wait for a later account.
+        parts.getOrNull(1)?.takeIf {
+            tab == ShellTab.Finances && it.startsWith("PAY-") && clamp(tab, _state.value) == tab
+        }?.let { FinancesFocus.pending.value = FinancesTarget.Payment(it) }
         when {
             id != null && tab == ShellTab.Patients -> openOver(tab, ShellRoute.Patient(id))
             id != null && tab == ShellTab.Chat -> openOver(tab, ShellRoute.Conversation(id, opened))
@@ -865,6 +930,7 @@ class ShellViewModel(
      */
     fun onResume() {
         refreshNotifications()
+        refreshApprovals()
         // The first resume comes with the first composition, while the start is still reading the same two things.
         if (_state.value.staff || !started) return
         // A newer resume cancels the older refresh still out; the profile also drops reads older than its latest.
@@ -894,6 +960,23 @@ class ShellViewModel(
         return true
     }
 
+    /**
+     * The Finances badge: the finance clinic's approvals count, while Finances is allowed. A failure keeps the last
+     * count (section 3); a newer read cancels an older one still out, and an answer for a clinic that is no longer the
+     * finance clinic is dropped.
+     */
+    private fun refreshApprovals() {
+        val id = clinics.state.value.financeClinic?.clinicId
+        if (_state.value.canFinances != true || id == null) return
+        approvalsRefresh?.cancel()
+        approvalsRefresh =
+            viewModelScope.launch {
+                finances.approvalsCount(id).onSuccess { n ->
+                    if (clinics.state.value.financeClinic?.clinicId == id) _state.update { it.copy(approvalsCount = n) }
+                }
+            }
+    }
+
     // A doctor's tab the plan (Tasks) or the clinic membership (Clinic) does not allow; staff are only clamped to theirs.
     private fun refused(
         tab: ShellTab,
@@ -910,6 +993,8 @@ class ShellViewModel(
             s.staff -> if (tab in s.barTabs) tab else s.home
             tab == ShellTab.Tasks && !s.canTasks -> ShellTab.Home
             tab == ShellTab.Clinic && s.hasClinic != true -> ShellTab.Home
+            // Reachable by address with a clinic (the page shows its no-access state); listed only with access.
+            tab == ShellTab.Finances && s.hasClinic != true -> ShellTab.Home
             else -> tab
         }
 

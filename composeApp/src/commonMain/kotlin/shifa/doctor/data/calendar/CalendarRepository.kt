@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +25,7 @@ import shifa.doctor.data.api.httpClient
 import shifa.doctor.data.api.rows
 import shifa.doctor.data.model.CalendarEntry
 import shifa.doctor.data.model.CalendarEntryDto
+import kotlin.math.abs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -133,6 +137,26 @@ class CalendarRepository(
         _state.update {
                 s ->
             s.copy(loadedAt = emptyMap(), requests = s.requests.mapValues { nextRequest.incrementAndGet() })
+        }
+    }
+
+    /**
+     * Forgets every cached day within one day of [at], in every calendar and for every location: its rows, when it was
+     * read, and any answer still on its way. Null forgets every day. After a payment write nothing old can be emitted;
+     * a forgotten day is read again when it is next asked for. One day on each side: the keys are local dates in a
+     * doctor's zone, which this doesn't know; the UTC date and its neighbours cover every zone.
+     */
+    fun dropDaysAround(at: Instant?) {
+        val day = at?.toLocalDateTime(TimeZone.UTC)?.date
+
+        fun gone(k: DayKey) = day == null || abs(k.date.toEpochDays() - day.toEpochDays()) <= 1
+        inFlight.update { m -> m.filterKeys { !gone(it) } }
+        _state.update { s ->
+            s.copy(
+                days = s.days.filterKeys { !gone(it) },
+                loadedAt = s.loadedAt.filterKeys { !gone(it) },
+                requests = s.requests.mapValues { (k, v) -> if (gone(k)) nextRequest.incrementAndGet() else v },
+            )
         }
     }
 

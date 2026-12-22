@@ -123,7 +123,8 @@ data class SettingsUiState(
     val usageData: Boolean = true,
 ) {
     val startTabs: List<ShellTab>
-        get() = ShellTab.entries.filter { it != ShellTab.Tasks || tasksAllowed }
+        // Finances is never a start tab (its access is per clinic and known only after the start).
+        get() = ShellTab.entries.filter { it != ShellTab.Finances && (it != ShellTab.Tasks || tasksAllowed) }
 }
 
 enum class SettingsPick { Country, StartTab }
