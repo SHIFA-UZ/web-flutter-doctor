@@ -101,4 +101,34 @@ class AppointmentsRepositoryTest {
             assertThat(times.take(21)).isEqualTo((0..20).map { it * 3_000L })
             assertThat(times.drop(21)).containsExactly(70_000L, 80_000L).inOrder()
         }
+
+    private fun request() = BookRequest("2026-11-06T04:00:00Z", 30, 3, false, "Check-up", "Main", 1, serviceId = 5)
+
+    @Test
+    fun `bookWithService reads the answer's service fields`() =
+        runTest {
+            val classToTest =
+                repo(
+                    """{"id":900,"serviceId":5,"serviceTitle":"Consultation","paymentStatus":"PAY_IN_CLINIC"}""",
+                    """{"id":901,"serviceTitle":"Cleaning"}""",
+                    """{"id":902,"serviceId":null,"serviceTitle":" "}""",
+                    """{"id":903,"serviceId":5}""",
+                )
+            assertThat(classToTest.bookWithService(request()).getOrThrow()).isTrue()
+            assertThat(classToTest.bookWithService(request()).getOrThrow()).isTrue()
+            assertThat(classToTest.bookWithService(request()).getOrThrow()).isFalse()
+            assertThat(classToTest.bookWithService(request()).getOrThrow()).isTrue()
+            assertThat(calls.distinct()).containsExactly("POST /api/schedule/book")
+            assertThat(calls).hasSize(4)
+        }
+
+    @Test
+    fun `an empty or unreadable answer is not stored and not a failure`() =
+        runTest {
+            val classToTest = repo("", "not json", "[1,2]")
+            repeat(3) { assertThat(classToTest.bookWithService(request()).getOrThrow()).isFalse() }
+            // A refusal is still a failure.
+            assertThat(repo("500").bookWithService(request()).exceptionOrNull())
+                .isInstanceOf(ApiException.ServerError::class.java)
+        }
 }

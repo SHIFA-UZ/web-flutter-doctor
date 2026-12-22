@@ -33,11 +33,15 @@ import shifa.doctor.data.calendar.DayKey
 import shifa.doctor.data.model.CalendarEntry
 import shifa.doctor.data.model.PatientOption
 import shifa.doctor.data.patients.PatientsRepository
+import shifa.doctor.data.services.ServicesRepository
 import shifa.doctor.data.tracking.RecordingTracker
 import shifa.doctor.data.tracking.events.CalendarEvents
+import shifa.doctor.data.treatmentplans.TreatmentPlansRepository
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentBookedFor
+import shifa.doctor.generated.resources.bookingFailed
 import shifa.doctor.generated.resources.bookingRangeUnavailable
+import shifa.doctor.generated.resources.bookingServiceNotSaved
 import shifa.doctor.generated.resources.patientAssignedName
 import shifa.doctor.stopAll
 import shifa.doctor.ui.navigation.ShellNotice
@@ -55,6 +59,11 @@ class BookingViewModelTest {
     private var taken = false
     private var patientReads = 0
     private var patientsHold = CompletableDeferred(Unit)
+
+    // D7: the booking answer, the service lists and what was asked of them.
+    private var bookAnswer = ""
+    private var servicesStatus = HttpStatusCode.OK
+    private val serviceReads = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val engine =
         MockEngine { req ->
             val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -63,7 +72,14 @@ class BookingViewModelTest {
                 req.method == HttpMethod.Post -> {
                     posted += req.body.toByteArray().decodeToString()
                     if (bookStatus == HttpStatusCode.OK) {
-                        respond("", HttpStatusCode.OK)
+                        if (bookAnswer.isEmpty()) {
+                            respond(
+                                "",
+                                HttpStatusCode.OK,
+                            )
+                        } else {
+                            respond(bookAnswer, HttpStatusCode.OK, json)
+                        }
                     } else {
                         respond(
                             """{"status":${bookStatus.value},"code":"X","requestId":"req-book"}""",
@@ -71,6 +87,18 @@ class BookingViewModelTest {
                             json,
                         )
                     }
+                }
+                path.endsWith("doctors/me/services") -> {
+                    serviceReads += "services"
+                    if (servicesStatus == HttpStatusCode.OK) {
+                        respond(OWN_SERVICES, HttpStatusCode.OK, json)
+                    } else {
+                        respond("""{"status":500,"code":"X"}""", servicesStatus, json)
+                    }
+                }
+                path.endsWith("treatment-plans/plan-services") -> {
+                    serviceReads += "plan-services?${req.url.encodedQuery}"
+                    respond(PLAN_SERVICES, HttpStatusCode.OK, json)
                 }
                 path.endsWith("for-assignment") -> {
                     patientReads++
@@ -136,6 +164,8 @@ class BookingViewModelTest {
                 AppointmentsRepository { createHttpClient({ null }, engine) },
                 PatientsRepository(client = { createHttpClient({ null }, engine) }),
                 scope = scope,
+                services = ServicesRepository { createHttpClient({ null }, engine) },
+                plans = TreatmentPlansRepository { createHttpClient({ null }, engine) },
                 tracker = tracker,
                 followUp = followUp,
             )
@@ -332,10 +362,192 @@ class BookingViewModelTest {
                 AppointmentsRepository { createHttpClient({ null }, engine) },
                 PatientsRepository(client = { createHttpClient({ null }, engine) }),
                 patient = PatientOption(7, "Zarina Usmonova"),
+                services = ServicesRepository { createHttpClient({ null }, engine) },
+                plans = TreatmentPlansRepository { createHttpClient({ null }, engine) },
             ).also { created += it }
         assertThat(classToTest.state.value.patient?.id).isEqualTo(7L)
         assertThat(classToTest.state.value.picking).isFalse()
         // Leaving untouched doesn't ask to discard: the patient came with the screen.
         assertThat(classToTest.state.value.dirty).isFalse()
+    }
+
+    // D7: the optional service.
+    private val staff = CalendarScope(22, "Bobur Aliyev", "Asia/Tashkent", "Amir Temur 1", clinicId = 1)
+
+    private fun withServices(scope: CalendarScope? = null): BookingViewModel =
+        opened(scope = scope).also { vm ->
+            settle { vm.state.value.services != null }
+            vm.pickPatient(vm.state.value.patients!!.first())
+        }
+
+    private fun BookingViewModel.bookAndClose() {
+        book()
+        settle { state.value.closed }
+        assertThat(state.value.closed).isTrue()
+    }
+
+    @Test
+    fun `own calendar reads the doctor's services and prices them for the slot's location`() {
+        val classToTest = withServices()
+        assertThat(serviceReads).containsExactly("services")
+        // The location's row wins over the general one; a service priced only elsewhere and an inactive one are left out.
+        assertThat(classToTest.state.value.services).containsExactly(
+            BookingService(serviceId = 5, title = "Consultation", priceMinor = 18_000_000, currency = "UZS"),
+            BookingService(serviceId = 7, title = "Free check", priceMinor = 0),
+        ).inOrder()
+    }
+
+    @Test
+    fun `a colleague's or a staff booking reads the clinic's plan services for that doctor`() {
+        val classToTest = withServices(staff)
+        assertThat(serviceReads).containsExactly("plan-services?clinicId=1&doctorIds=22")
+        assertThat(classToTest.state.value.services).containsExactly(
+            BookingService(catalogItemId = 41, title = "Cleaning", priceMinor = 30_000_000, currency = "UZS"),
+            BookingService(serviceId = 9, title = "X-ray", priceMinor = 5_000_000, currency = "UZS"),
+        ).inOrder()
+        // A colleague's calendar outside a clinic has no list to read: no row.
+        val noClinic = opened(scope = CalendarScope(22, "Bobur Aliyev", "Asia/Tashkent", "Amir Temur 1"))
+        assertThat(noClinic.state.value.services).isNull()
+        assertThat(serviceReads).hasSize(1)
+    }
+
+    @Test
+    fun `a catalogue row is sent as catalogItemId and a doctor-service row as serviceId, never both`() {
+        bookAnswer = """{"id":900,"serviceTitle":"Cleaning"}"""
+        val catalogue = withServices(staff)
+        catalogue.pickService(catalogue.state.value.services!![0])
+        catalogue.bookAndClose()
+        assertThat(posted.last()).endsWith(""""resourceDoctorId":22,"catalogItemId":41}""")
+        assertThat(posted.last()).doesNotContain("serviceId")
+        val own = withServices(staff)
+        own.pickService(own.state.value.services!![1])
+        own.bookAndClose()
+        assertThat(posted.last()).endsWith(""""resourceDoctorId":22,"serviceId":9}""")
+        assertThat(posted.last()).doesNotContain("catalogItemId")
+    }
+
+    @Test
+    fun `a failed services read hides the row and the booking still works`() {
+        servicesStatus = HttpStatusCode.InternalServerError
+        val classToTest = opened()
+        settle { serviceReads.isNotEmpty() }
+        assertThat(serviceReads).containsExactly("services")
+        classToTest.pickPatient(classToTest.state.value.patients!!.first())
+        classToTest.bookAndClose()
+        // Checked after the booking, long after the failed read was handled: no row, no error.
+        assertThat(classToTest.state.value.services).isNull()
+        assertThat(classToTest.state.value.banner).isNull()
+        assertThat(ShellNotice.pending.value?.text).isEqualTo(Res.string.patientAssignedName)
+    }
+
+    @Test
+    fun `no service sends the request without serviceId and catalogItemId, as before`() {
+        val classToTest = withServices()
+        classToTest.bookAndClose()
+        assertThat(posted.single()).isEqualTo(
+            """{"startAt":"2026-11-06T04:00:00Z","slotMinutes":30,"patientId":3,"isVideo":false,"reason":"Check-up","location":"Main","locationId":1}""",
+        )
+    }
+
+    @Test
+    fun `switching to a video call clears the service and sends none`() {
+        val classToTest = withServices()
+        classToTest.pickService(classToTest.state.value.services!!.first())
+        classToTest.pickVideo(true)
+        assertThat(classToTest.state.value.service).isNull()
+        classToTest.bookAndClose()
+        assertThat(posted.single()).doesNotContain("serviceId")
+        // Even a service left in the state is not sent with a video booking.
+        val left = withServices()
+        left.pickService(left.state.value.services!!.first())
+        left.ui { it.copy(video = true) }
+        left.bookAndClose()
+        assertThat(posted.last()).doesNotContain("serviceId")
+        assertThat(tracker.events.filterIsInstance<CalendarEvents.AppointmentBooked>().map { it.withService })
+            .containsExactly(false, false)
+    }
+
+    @Test
+    fun `a service the server refuses shows the booking failure text and stays chosen`() {
+        val classToTest = withServices()
+        val service = classToTest.state.value.services!!.first()
+        classToTest.pickService(service)
+        bookStatus = HttpStatusCode.BadRequest
+        classToTest.book()
+        settle { classToTest.state.value.banner != null }
+        assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.bookingFailed)
+        assertThat(classToTest.state.value.service).isEqualTo(service)
+        assertThat(classToTest.state.value.closed).isFalse()
+        assertThat((tracker.events.single() as CalendarEvents.BookingFailed).reason).isNotEqualTo("slot_taken")
+    }
+
+    @Test
+    fun `a chosen service makes the form dirty`() {
+        val classToTest = opened()
+        settle { classToTest.state.value.services != null }
+        assertThat(classToTest.state.value.dirty).isFalse()
+        classToTest.pickService(classToTest.state.value.services!!.first())
+        assertThat(classToTest.state.value.dirty).isTrue()
+        classToTest.back()
+        assertThat(classToTest.state.value.askDiscard).isTrue()
+    }
+
+    @Test
+    fun `the booked event says whether a service was chosen`() {
+        bookAnswer = """{"serviceId":5,"serviceTitle":"Consultation"}"""
+        val classToTest = withServices()
+        classToTest.pickService(classToTest.state.value.services!!.first())
+        classToTest.bookAndClose()
+        assertThat(tracker.events.single())
+            .isEqualTo(CalendarEvents.AppointmentBooked("calendar", false, false, 30, withService = true))
+        assertThat(tracker.events.single().properties).containsEntry("with_service", true)
+        assertThat(ShellNotice.pending.value?.text).isEqualTo(Res.string.patientAssignedName)
+    }
+
+    @Test
+    fun `a booking with a service whose answer names none warns that the service was not saved, and the booking still counts as made`() {
+        bookAnswer = """{"id":900,"status":"CONFIRMED"}"""
+        val classToTest = withServices()
+        classToTest.pickService(classToTest.state.value.services!!.first())
+        classToTest.bookAndClose()
+        assertThat(posted.single()).contains(""""serviceId":5""")
+        assertThat(ShellNotice.pending.value?.text).isEqualTo(Res.string.bookingServiceNotSaved)
+        assertThat(ShellNotice.pending.value?.success).isFalse()
+        assertThat(tracker.events.single()).isInstanceOf(CalendarEvents.AppointmentBooked::class.java)
+        assertThat(read).contains("2026-11-06")
+    }
+
+    @Test
+    fun `an answer with only a serviceTitle counts as saved`() {
+        bookAnswer = """{"id":900,"serviceId":null,"serviceTitle":"Cleaning"}"""
+        val classToTest = withServices(staff)
+        classToTest.pickService(classToTest.state.value.services!!.first())
+        classToTest.bookAndClose()
+        assertThat(ShellNotice.pending.value?.text).isEqualTo(Res.string.patientAssignedName)
+        assertThat(ShellNotice.pending.value?.success).isTrue()
+    }
+
+    @Test
+    fun `a booking without a service never warns and is sent through book as before`() {
+        // An answer that names no service: book() does not read it.
+        bookAnswer = """{"id":900}"""
+        val classToTest = withServices()
+        classToTest.bookAndClose()
+        assertThat(posted.single()).doesNotContain("serviceId")
+        assertThat(ShellNotice.pending.value?.text).isEqualTo(Res.string.patientAssignedName)
+        assertThat(ShellNotice.pending.value?.success).isTrue()
+    }
+
+    private companion object {
+        const val OWN_SERVICES =
+            """[{"id":5,"title":"Consultation","isActive":true,"prices":[{"amountMinor":15000000,"currency":"UZS"},{"amountMinor":18000000,"currency":"UZS","locationId":1}]},
+            {"id":6,"title":"Branch only","isActive":true,"prices":[{"amountMinor":9000000,"currency":"UZS","locationId":2}]},
+            {"id":7,"title":"Free check","isActive":true,"isFreeConsultation":true},
+            {"id":8,"title":"Old","isActive":false,"prices":[{"amountMinor":100,"currency":"UZS"}]}]"""
+        const val PLAN_SERVICES =
+            """[{"key":"catalog:41","kind":"CLINIC_CATALOG","catalogItemId":41,"title":"Cleaning","defaultPriceMinor":30000000,"currency":"UZS","active":true},
+            {"key":"doctor:22:service:9","kind":"DOCTOR_SERVICE","doctorServiceId":9,"title":"X-ray","defaultPriceMinor":5000000,"currency":"UZS","active":true},
+            {"key":"catalog:42","kind":"CLINIC_CATALOG","catalogItemId":42,"title":"Retired","defaultPriceMinor":100,"currency":"UZS","active":false},
+            {"key":"package:3","kind":"PACKAGE","doctorServiceId":10,"title":"Unknown kind","defaultPriceMinor":100,"currency":"UZS","active":true}]"""
     }
 }

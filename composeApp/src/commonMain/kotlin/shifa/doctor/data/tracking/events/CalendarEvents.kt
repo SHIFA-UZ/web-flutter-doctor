@@ -17,19 +17,21 @@ object CalendarEvents {
     /**
      * An appointment was booked. [entry]: `calendar` (calendar, Home's agenda, a colleague's schedule) / `patient`
      * (a patient's record or the visit) / `home_video` (Home's Video Call chip) / `intelligence` (a Shifa AI card).
-     * [minutes]: the booked length.
+     * [minutes]: the booked length. [withService]: a service was chosen in the booking form (D7).
      */
     data class AppointmentBooked(
         val entry: String,
         val isVideo: Boolean,
         val isOnBehalf: Boolean,
         val minutes: Int,
+        val withService: Boolean = false,
     ) : TrackEvent(
             "appointment_booked",
             "entry" to entry,
             "is_video" to isVideo,
             "is_on_behalf" to isOnBehalf,
             "minutes" to minutes,
+            "with_service" to withService,
         )
 
     /**
