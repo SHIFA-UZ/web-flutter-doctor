@@ -274,6 +274,11 @@ class HistoryViewModelTest {
         val before = reads.size
         classToTest.focus("PAY-112") // the same link (the tab shown again): nothing
         assertThat(reads).hasSize(before)
+        classToTest.focus(null) // the page forgot the link it handed over: nothing
+        assertThat(reads).hasSize(before)
+        val again = classToTest.after { focus("PAY-112") } // so the same link works again
+        assertThat(again).containsAtLeast("q", "PAY-112")
+        assertThat(classToTest.state.value.openRef).isEqualTo("PAY-112")
         classToTest.after { channel("APP") }
         val next = classToTest.after { focus("PAY-120") } // a new link: its search alone, opened
         assertThat(next).containsAtLeast("q", "PAY-120", "page", "0")

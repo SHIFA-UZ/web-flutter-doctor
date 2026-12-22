@@ -100,6 +100,8 @@ class FinancesHost(
     val openPayment: (String) -> Unit = {}, // History, focused on this reference
     // id, start, doctorId, doctorName
     val openAppointment: (Long, Instant?, Long?, String?) -> Unit = { _, _, _, _ -> },
+    // A tab took this link (a payment reference or an appointment id): the page forgets it, so the same link works again.
+    val focusTaken: (Any) -> Unit = {},
 )
 
 @Stable
@@ -257,6 +259,15 @@ class FinancesViewModel(
     }
 
     fun dismissBanner() = _state.update { it.copy(banner = null) }
+
+    /** A tab took [target] (a reference or an appointment id). Forgotten here, the same link focuses again later; a newer link stays. */
+    fun focusTaken(target: Any) =
+        _state.update {
+            it.copy(
+                focusRef = it.focusRef.takeIf { ref -> ref != target },
+                focusAppointmentId = it.focusAppointmentId.takeIf { id -> id != target },
+            )
+        }
 }
 
 private val FinancesTab.key: String get() = name.lowercase()
@@ -289,6 +300,7 @@ fun FinancesScreen(
             FinancesHost(
                 noAccess = viewModel::noAccess,
                 openPayment = viewModel::openPayment,
+                focusTaken = viewModel::focusTaken,
                 openAppointment = { id, start, doctorId, name ->
                     viewModel.openAppointment(id, start, doctorId, name) { e, s -> if (shown.value) open(e, s) }
                 },

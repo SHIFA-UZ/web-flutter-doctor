@@ -403,7 +403,10 @@ internal fun HistoryTab(
     val vm = viewModel(key = "finances-history-${clinic.clinicId}") { HistoryViewModel(clinic, focusRef) }
     val state by vm.state.collectAsStateWithLifecycle()
     val wide = LocalWideLayout.current
-    LaunchedEffect(vm, focusRef) { vm.focus(focusRef) }
+    LaunchedEffect(vm, focusRef) {
+        vm.focus(focusRef)
+        if (focusRef != null) host.focusTaken(focusRef)
+    }
     LaunchedEffect(vm, wide) { vm.pageSize(wide) }
     LaunchedEffect(state.forbidden) { if (state.forbidden) host.noAccess() }
     HistoryScreenContent(

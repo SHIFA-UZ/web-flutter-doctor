@@ -395,6 +395,7 @@ class ApprovalsViewModel(
     fun focus(id: Long?) {
         if (id == linked) return
         linked = id
+        if (id == null) return // the page forgot the link it handed over; the focus stays until the user clears it
         typing?.cancel()
         _state.update {
             it.copy(focusId = id, query = "", doctorId = null, service = null, filter = ApprovalFilter.All)
@@ -536,7 +537,10 @@ internal fun ApprovalsTab(
     // One list per clinic; a later link only moves the focus.
     val vm =
         viewModel(key = "approvals-${clinic.clinicId}") { ApprovalsViewModel(clinic, focusAppointmentId) }
-    LaunchedEffect(vm, focusAppointmentId) { vm.focus(focusAppointmentId) }
+    LaunchedEffect(vm, focusAppointmentId) {
+        vm.focus(focusAppointmentId)
+        if (focusAppointmentId != null) host.focusTaken(focusAppointmentId)
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.forbidden) { if (state.forbidden) host.noAccess() }
     val actions =

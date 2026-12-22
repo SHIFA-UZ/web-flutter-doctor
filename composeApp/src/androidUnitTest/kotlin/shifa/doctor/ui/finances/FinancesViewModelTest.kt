@@ -138,6 +138,11 @@ class FinancesViewModelTest {
         assertThat(classToTest.state.value.focusRef).isEqualTo("PAY-12")
         assertThat(FinancesFocus.pending.value).isNull()
         assertThat(tracker.events).contains(FinancesEvents.TabSelected("history", "link"))
+        classToTest.focusTaken("PAY-1") // a late answer for an older link: the newer one stays
+        assertThat(classToTest.state.value.focusRef).isEqualTo("PAY-12")
+        classToTest.focusTaken("PAY-12") // History took it: forgotten here, the tab stays
+        assertThat(classToTest.state.value.focusRef).isNull()
+        assertThat(classToTest.state.value.tab).isEqualTo(FinancesTab.History)
         classToTest.selectTab(FinancesTab.Approvals)
         assertThat(classToTest.state.value.tab).isEqualTo(FinancesTab.Approvals) // nothing pending re-applies
     }

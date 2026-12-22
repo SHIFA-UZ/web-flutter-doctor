@@ -257,6 +257,14 @@ class ApprovalsViewModelTest {
         assertThat(classToTest.state.value.focusId).isEqualTo(303L)
         classToTest.focus(303) // the same link again: nothing new
         assertThat(queries).hasSize(3)
+        classToTest.focus(null) // the page forgot the link it handed over: the focus stays, nothing is read
+        assertThat(queries).hasSize(3)
+        assertThat(classToTest.state.value.focusId).isEqualTo(303L)
+        classToTest.clearFocus()
+        classToTest.focus(303) // so the same link works again
+        classToTest.idle()
+        assertThat(queries).hasSize(4)
+        assertThat(classToTest.state.value.focusId).isEqualTo(303L)
     }
 
     @Test
