@@ -84,6 +84,8 @@ import shifa.doctor.generated.resources.durationHoursMinutes
 import shifa.doctor.generated.resources.durationMinutes
 import shifa.doctor.generated.resources.expired
 import shifa.doctor.generated.resources.filter
+import shifa.doctor.generated.resources.financesNotCollected
+import shifa.doctor.generated.resources.financesPaymentConfirmedChip
 import shifa.doctor.generated.resources.freeSlot
 import shifa.doctor.generated.resources.freeSlots
 import shifa.doctor.generated.resources.hiddenByFilters
@@ -100,6 +102,7 @@ import shifa.doctor.generated.resources.paymentFailed
 import shifa.doctor.generated.resources.paymentNotRequired
 import shifa.doctor.generated.resources.paymentPaid
 import shifa.doctor.generated.resources.paymentPending
+import shifa.doctor.generated.resources.paymentRefunded
 import shifa.doctor.generated.resources.refresh
 import shifa.doctor.generated.resources.reset
 import shifa.doctor.generated.resources.retry
@@ -689,9 +692,7 @@ internal fun AgendaRow(
                 listOfNotNull(
                     (entry as? CalendarEntry.Appointment)?.let { status(it.status)?.first },
                     (entry as? CalendarEntry.Appointment)?.takeIf { it.showsPayment }?.let {
-                        payment(
-                            it.paymentStatus,
-                        )?.first
+                        payment(it.paymentStatus, it.paymentChannel, it.paymentNotCollected)?.first
                     },
                     place,
                 ).joinToString(" · ").ifEmpty { null }
@@ -797,7 +798,11 @@ private fun Chips(
     }
     if (entry is CalendarEntry.Appointment) {
         status(entry.status)?.let { (label, bg, ink) -> ProfileChip(label, bg, ink) }
-        if (entry.showsPayment) payment(entry.paymentStatus)?.let { (label, bg, ink) -> ProfileChip(label, bg, ink) }
+        if (entry.showsPayment) {
+            payment(entry.paymentStatus, entry.paymentChannel, entry.paymentNotCollected)?.let { (label, bg, ink) ->
+                ProfileChip(label, bg, ink)
+            }
+        }
     }
 }
 
@@ -872,19 +877,34 @@ internal fun status(
 
 internal const val CANCELLED_ALPHA = 0.55f
 
-/** The payment chip of a video appointment (flow 04/02 §3): label and colours; null when unknown. */
+/**
+ * The payment chip of a video appointment (flow 04/02 §3): label and colours; null when unknown. Finances (DOC-5): a
+ * desk confirmation reads "Payment confirmed", a pay-in-clinic visit marked "Not collected" says so.
+ */
 @Composable
 internal fun payment(
     raw: String?,
+    channel: String? = null,
+    notCollected: Boolean = false,
 ): Triple<String, androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color>? {
     val code = raw?.uppercase()?.takeIf { it.isNotBlank() } ?: return null
     return when (code) {
-        "PAID" -> Triple(tr(Res.string.paymentPaid), ShifaColors.Bg.SuccessSubtle, ShifaColors.Text.Primary)
+        "PAID" ->
+            Triple(
+                tr(if (channel == "CLINIC") Res.string.financesPaymentConfirmedChip else Res.string.paymentPaid),
+                ShifaColors.Bg.SuccessSubtle,
+                ShifaColors.Text.Primary,
+            )
+        "REFUNDED" -> Triple(tr(Res.string.paymentRefunded), ShifaColors.Bg.Canvas, ShifaColors.Text.Secondary)
         "PENDING" -> Triple(tr(Res.string.paymentPending), ShifaColors.Bg.WarningSubtle, ShifaColors.Text.Warning)
         "FAILED" -> Triple(tr(Res.string.paymentFailed), ShifaColors.Bg.ErrorSubtle, ShifaColors.Text.Error)
         "NOT_REQUIRED" -> Triple(tr(Res.string.paymentNotRequired), ShifaColors.Bg.Canvas, ShifaColors.Text.Secondary)
         "PAY_IN_CLINIC" ->
-            Triple(tr(Res.string.servicePaymentInClinic), ShifaColors.Bg.WarningSubtle, ShifaColors.Text.Warning)
+            if (notCollected) {
+                Triple(tr(Res.string.financesNotCollected), ShifaColors.Bg.Canvas, ShifaColors.Text.Secondary)
+            } else {
+                Triple(tr(Res.string.servicePaymentInClinic), ShifaColors.Bg.WarningSubtle, ShifaColors.Text.Warning)
+            }
         else -> Triple(code, ShifaColors.Bg.Canvas, ShifaColors.Text.Secondary)
     }
 }

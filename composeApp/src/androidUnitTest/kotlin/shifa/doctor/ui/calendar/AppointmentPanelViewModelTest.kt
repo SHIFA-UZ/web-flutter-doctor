@@ -3,6 +3,7 @@
 package shifa.doctor.ui.calendar
 
 import com.google.common.truth.Truth.assertThat
+import com.russhwolf.settings.MapSettings
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -30,18 +31,32 @@ import shifa.doctor.data.appointments.AppointmentsRepository
 import shifa.doctor.data.appointments.CancelReason
 import shifa.doctor.data.calendar.CalendarRepository
 import shifa.doctor.data.calendar.DayKey
+import shifa.doctor.data.clinics.ClinicsRepository
 import shifa.doctor.data.documents.DocumentsRepository
+import shifa.doctor.data.finance.FinancesRepository
 import shifa.doctor.data.model.CalendarEntry
+import shifa.doctor.data.model.PaymentConfirmed
 import shifa.doctor.data.tracking.RecordingTracker
 import shifa.doctor.data.tracking.events.CalendarEvents
+import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentCancelled
 import shifa.doctor.generated.resources.appointmentMoved
 import shifa.doctor.generated.resources.durationChanged
+import shifa.doctor.generated.resources.financesConfirmedNoRef
+import shifa.doctor.generated.resources.financesNoAccessBody
+import shifa.doctor.generated.resources.financesNotCollectedDone
+import shifa.doctor.generated.resources.financesReceiptAdded
+import shifa.doctor.generated.resources.financesReceiptFailed
+import shifa.doctor.generated.resources.financesReceiptTooLarge
+import shifa.doctor.generated.resources.financesReceiptWrongType
 import shifa.doctor.generated.resources.noShowMarked
 import shifa.doctor.generated.resources.noSummaryYet
 import shifa.doctor.stopAll
+import shifa.doctor.ui.finances.FinancesFocus
+import shifa.doctor.ui.finances.FinancesTarget
 import shifa.doctor.ui.navigation.ShellNotice
+import shifa.doctor.utils.DocumentPickerResult
 import shifa.doctor.utils.PracticeClock
 
 // Practice zone Tashkent (UTC+5), now 08:00 there on 4 November. The appointment is 10:00–10:30, two free slots follow.
@@ -58,6 +73,13 @@ class AppointmentPanelViewModelTest {
     private var failDay: String? = null
     private var empty = false
     private val doctors = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    // Finances (DOC-5): the appointment row's payment fields, the user's clinics and the receipt route.
+    private var extra = ""
+    private var clinicsJson = """[{"clinicId":1,"name":"Shifa","canAccessFinances":true,"canConfirmPayments":true}]"""
+    private var receiptStatus = HttpStatusCode.OK
+    private val clinicReads = java.util.concurrent.atomic.AtomicInteger()
+    private val financeCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val engine =
         MockEngine { req ->
             val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -74,7 +96,7 @@ class AppointmentPanelViewModelTest {
                     )
                 }
                 return@MockEngine respond(
-                    """[{"type":"APPOINTMENT","startAt":"${day}T05:00:00Z","endAt":"${day}T05:30:00Z","appointmentId":7,"patientId":14,"patientName":"A","status":"CONFIRMED","locationId":1},
+                    """[{"type":"APPOINTMENT","startAt":"${day}T05:00:00Z","endAt":"${day}T05:30:00Z","appointmentId":7,"patientId":14,"patientName":"A","status":"CONFIRMED","locationId":1$extra},
                     {"type":"FREE_SLOT","startAt":"${day}T05:30:00Z","endAt":"${day}T06:00:00Z","locationId":1},
                     {"type":"FREE_SLOT","startAt":"${day}T06:00:00Z","endAt":"${day}T06:30:00Z","locationId":1}]""",
                     HttpStatusCode.OK,
@@ -90,6 +112,38 @@ class AppointmentPanelViewModelTest {
         }
     private val calendar = CalendarRepository({ createHttpClient({ null }, engine) })
     private val appointments = AppointmentsRepository { createHttpClient({ null }, engine) }
+    private val clinics =
+        ClinicsRepository(
+            {
+                createHttpClient(
+                    { null },
+                    MockEngine {
+                        clinicReads.incrementAndGet()
+                        respond(clinicsJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    },
+                )
+            },
+            MapSettings(),
+            { "u1" },
+        )
+    private val finances =
+        FinancesRepository {
+            createHttpClient(
+                { null },
+                MockEngine { req ->
+                    financeCalls += "${req.method.value} ${req.url.encodedPath}"
+                    respond(
+                        if (receiptStatus == HttpStatusCode.OK) {
+                            "{}"
+                        } else {
+                            """{"status":${receiptStatus.value},"code":"X","requestId":"req-receipt"}"""
+                        },
+                        receiptStatus,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                },
+            )
+        }
 
     @Before fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -105,6 +159,7 @@ class AppointmentPanelViewModelTest {
         screen.cancel()
         created.stopAll()
         ShellNotice.pending.value = null
+        FinancesFocus.pending.value = null
         Dispatchers.resetMain()
     }
 
@@ -117,11 +172,16 @@ class AppointmentPanelViewModelTest {
 
     private fun opened(
         documents: DocumentsRepository = DocumentsRepository({ createHttpClient({ null }, engine) }),
+    ): AppointmentPanelViewModel =
+        opened(
+            calendar.state.value.days.getValue(DayKey(today)).filterIsInstance<CalendarEntry.Appointment>().single(),
+            documents,
+        )
+
+    private fun opened(
+        entry: CalendarEntry.Appointment,
+        documents: DocumentsRepository = DocumentsRepository({ createHttpClient({ null }, engine) }),
     ): AppointmentPanelViewModel {
-        val entry =
-            calendar.state.value.days.getValue(
-                DayKey(today),
-            ).filterIsInstance<CalendarEntry.Appointment>().single()
         // The screen runs follow() while it is shown.
         return AppointmentPanelViewModel(
             entry,
@@ -130,6 +190,8 @@ class AppointmentPanelViewModelTest {
             appointments,
             tracker = tracker,
             documents = documents,
+            clinics = clinics,
+            finances = finances,
         ).also {
                 vm ->
             created += vm
@@ -227,6 +289,8 @@ class AppointmentPanelViewModelTest {
                 calendar,
                 appointments,
                 doctorId = 22,
+                clinics = clinics,
+                finances = finances,
             ).also { created += it }
         assertThat(classToTest.state.value.cta).isNull()
         classToTest.rescheduleMonth(1)
@@ -357,5 +421,335 @@ class AppointmentPanelViewModelTest {
                 CalendarEvents.AppointmentNoShowMarked(isPatientNotified = true, isVideo = false),
                 CalendarEvents.AppointmentRescheduled(isVideo = false, isOnBehalf = false),
             ).inOrder()
+    }
+
+    // --- Finances (DOC-5) ---
+
+    private val payInClinic =
+        ""","paymentStatus":"PAY_IN_CLINIC","paymentAmountMinor":15000000,"paymentCurrency":"UZS","serviceTitle":"Consultation","clinicId":1,"canConfirmPayment":true"""
+    private val paidAtClinic =
+        ""","paymentStatus":"PAID","paymentChannel":"CLINIC","paymentRef":"PAY-40","clinicId":1"""
+
+    // What the confirm and not-collected sheets do before they report (DOC-4): the cached days around the visit go.
+    private fun sheetDropsTheDay() = calendar.dropDaysAround(Instant.parse("2026-11-04T05:00:00Z"))
+
+    // The row of a day read with [fields], the clinics read, and the panel open on it.
+    private fun panel(fields: String): AppointmentPanelViewModel {
+        extra = fields
+        runBlocking {
+            calendar.day(DayKey(today), force = true)
+            clinics.mine()
+        }
+        read.clear()
+        return opened().also { vm -> settle { vm.state.value.confirmClinicIds.isNotEmpty() } }
+    }
+
+    private val row =
+        CalendarEntry.Appointment(
+            Instant.parse("2026-11-04T05:00:00Z"),
+            Instant.parse("2026-11-04T05:30:00Z"),
+            7,
+            14,
+            "A",
+            null,
+            "CONFIRMED",
+            "PAY_IN_CLINIC",
+            "",
+            null,
+            paymentAmountMinor = 15_000_000,
+            paymentCurrency = "UZS",
+            clinicId = 1,
+            canConfirmPayment = true,
+        )
+
+    @Test
+    fun `Approve payment shows exactly when the server says so and the row has a clinic and a currency`() {
+        val classToTest = panel(payInClinic)
+        assertThat(classToTest.state.value.canConfirm).isTrue()
+        assertThat(classToTest.state.value.canMarkNotCollected).isTrue()
+        classToTest.approvePayment()
+        val target = classToTest.state.value.confirming!!
+        assertThat(target.appointmentId).isEqualTo(7L)
+        assertThat(target.priceMinor).isEqualTo(15_000_000L)
+        assertThat(target.currency).isEqualTo("UZS")
+        assertThat(target.serviceTitle).isEqualTo("Consultation")
+        assertThat(target.zone).isEqualTo("Asia/Tashkent")
+        assertThat(writes).isEmpty()
+    }
+
+    @Test
+    fun `a row without the flag shows no button`() {
+        val classToTest = panel(payInClinic.replace(""","canConfirmPayment":true""", ""))
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+        assertThat(classToTest.state.value.canMarkNotCollected).isFalse()
+        classToTest.approvePayment()
+        classToTest.notCollected()
+        assertThat(classToTest.state.value.confirming).isNull()
+        assertThat(classToTest.state.value.notCollecting).isNull()
+    }
+
+    @Test
+    fun `no clinic id on the row hides the button even with the flag and an open clinic scope`() {
+        // A colleague's calendar opened from clinic 1's schedule: the scope names a clinic, the row doesn't.
+        val classToTest =
+            AppointmentPanelViewModel(
+                row.copy(clinicId = null),
+                clock,
+                calendar,
+                appointments,
+                doctorId = 22,
+                clinics = clinics,
+                finances = finances,
+            ).also { created += it }
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+        classToTest.approvePayment()
+        assertThat(classToTest.state.value.confirming).isNull()
+    }
+
+    @Test
+    fun `a row without a currency shows no button`() {
+        val classToTest = PanelUiState(row.copy(paymentCurrency = null), clock)
+        assertThat(classToTest.canConfirm).isFalse()
+        assertThat(classToTest.confirmTarget(3)).isNull()
+    }
+
+    @Test
+    fun `a not collected visit keeps Approve payment and loses the Not collected link`() {
+        val classToTest = PanelUiState(row.copy(paymentNotCollected = true), clock)
+        assertThat(classToTest.canConfirm).isTrue()
+        assertThat(classToTest.canMarkNotCollected).isFalse()
+    }
+
+    @Test
+    fun `To payment shows only with a reference, a clinic id on the row and Finances access in that clinic`() {
+        val paid =
+            row.copy(
+                paymentStatus = "PAID",
+                paymentChannel = "CLINIC",
+                paymentRef = "PAY-40",
+                canConfirmPayment = false,
+            )
+        assertThat(PanelUiState(paid, clock, financeClinicIds = setOf(1)).toPayment).isTrue()
+        assertThat(PanelUiState(paid.copy(paymentRef = null), clock, financeClinicIds = setOf(1)).toPayment).isFalse()
+        assertThat(PanelUiState(paid, clock, financeClinicIds = setOf(2)).toPayment).isFalse()
+        // Clinics not read yet: hidden (never fail open).
+        assertThat(PanelUiState(paid, clock).toPayment).isFalse()
+    }
+
+    @Test
+    fun `a paid visit whose payment has no clinic shows no To payment`() {
+        val online = row.copy(paymentStatus = "PAID", paymentChannel = "APP", paymentRef = "PAY-41", clinicId = null)
+        assertThat(PanelUiState(online, clock, financeClinicIds = setOf(1), confirmClinicIds = setOf(1)).toPayment)
+            .isFalse()
+    }
+
+    @Test
+    fun `To payment hands the row's clinic to Finances`() {
+        val classToTest = panel(paidAtClinic)
+        assertThat(classToTest.state.value.toPayment).isTrue()
+        classToTest.toPayment()
+        assertThat(FinancesFocus.pending.value).isEqualTo(FinancesTarget.Payment("PAY-40", clinicId = 1))
+        assertThat(tracker.events).containsExactly(FinancesEvents.PaymentOpened("appointment"))
+    }
+
+    @Test
+    fun `a confirmed payment updates the row, clears the flag, reads the day again and shows the banner`() {
+        val classToTest = panel(payInClinic)
+        // What the server answers once the payment is in.
+        extra = paidAtClinic
+        sheetDropsTheDay()
+        classToTest.confirmed(PaymentConfirmed("PAY-40"))
+        val local = classToTest.state.value
+        assertThat(local.appointment.paymentStatus).isEqualTo("PAID")
+        assertThat(local.appointment.paymentChannel).isEqualTo("CLINIC")
+        assertThat(local.appointment.paymentRef).isEqualTo("PAY-40")
+        assertThat(local.canConfirm).isFalse()
+        assertThat(local.banner?.text).isEqualTo(Res.string.financesConfirmedNoRef)
+        assertThat(local.banner?.args).containsExactly("A")
+        assertThat(local.receiptWarning).isFalse()
+        settle { read.contains(today.toString()) && calendar.state.value.days[DayKey(today)] != null }
+        assertThat(read).contains(today.toString())
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+        assertThat(classToTest.state.value.toPayment).isTrue()
+    }
+
+    @Test
+    fun `a failed day read after a confirm does not bring the button back`() {
+        val classToTest = panel(payInClinic)
+        failDay = today.toString()
+        sheetDropsTheDay()
+        classToTest.confirmed(PaymentConfirmed("PAY-40"))
+        settle { read.contains(today.toString()) }
+        Thread.sleep(100)
+        // The old row was dropped from the cache, so no stale emission can undo the local update.
+        assertThat(calendar.state.value.days[DayKey(today)]).isNull()
+        runBlocking { calendar.day(DayKey(LocalDate(2026, 11, 9))) }
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+        assertThat(classToTest.state.value.appointment.paymentRef).isEqualTo("PAY-40")
+    }
+
+    @Test
+    fun `a confirm whose receipt failed shows the warning that names Add receipt`() {
+        val classToTest = panel(payInClinic)
+        extra = paidAtClinic
+        sheetDropsTheDay()
+        classToTest.confirmed(PaymentConfirmed("PAY-40", receiptFailed = true))
+        assertThat(classToTest.state.value.receiptWarning).isTrue()
+        // The warning points to the link on this screen, which a receptionist can use.
+        assertThat(classToTest.state.value.addReceipt).isTrue()
+    }
+
+    @Test
+    fun `already paid hides the button, stamps nothing, reads the day again and shows the warning with the reference`() {
+        val classToTest = panel(payInClinic)
+        failDay = today.toString()
+        sheetDropsTheDay()
+        classToTest.alreadyPaid("PAY-9")
+        val s = classToTest.state.value
+        assertThat(s.canConfirm).isFalse()
+        assertThat(s.alreadyPaid).isTrue()
+        assertThat(s.alreadyPaidRef).isEqualTo("PAY-9")
+        assertThat(s.appointment.paymentStatus).isEqualTo("PAY_IN_CLINIC")
+        assertThat(s.appointment.paymentChannel).isNull()
+        assertThat(s.appointment.paymentRef).isNull()
+        assertThat(s.banner).isNull()
+        settle { read.contains(today.toString()) }
+        assertThat(read).contains(today.toString())
+        assertThat(tracker.events).isEmpty()
+    }
+
+    @Test
+    fun `Add receipt shows for a clinic payment with a reference in a clinic where the user may confirm, and not otherwise`() {
+        val paid =
+            row.copy(
+                paymentStatus = "PAID",
+                paymentChannel = "CLINIC",
+                paymentRef = "PAY-40",
+                canConfirmPayment = false,
+            )
+        assertThat(PanelUiState(paid, clock, confirmClinicIds = setOf(1)).addReceipt).isTrue()
+        assertThat(PanelUiState(paid, clock, confirmClinicIds = setOf(2)).addReceipt).isFalse()
+        assertThat(PanelUiState(paid, clock).addReceipt).isFalse()
+        assertThat(PanelUiState(paid.copy(paymentRef = null), clock, confirmClinicIds = setOf(1)).addReceipt).isFalse()
+        assertThat(PanelUiState(paid.copy(paymentChannel = "APP"), clock, confirmClinicIds = setOf(1)).addReceipt)
+            .isFalse()
+        assertThat(PanelUiState(paid.copy(clinicId = null), clock, confirmClinicIds = setOf(1)).addReceipt).isFalse()
+    }
+
+    @Test
+    fun `Add receipt refuses a wrong file before any call and uploads a good one`() {
+        val classToTest = panel(paidAtClinic)
+        classToTest.pickReceipt(DocumentPickerResult("u", "notes.docx", ByteArray(10)))
+        assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.financesReceiptWrongType)
+        classToTest.pickReceipt(DocumentPickerResult("u", "big.pdf", ByteArray(10 * 1024 * 1024 + 1)))
+        assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.financesReceiptTooLarge)
+        assertThat(financeCalls).isEmpty()
+
+        classToTest.pickReceipt(DocumentPickerResult("u", "receipt.PDF", ByteArray(2_048)))
+        settle { classToTest.state.value.banner?.text == Res.string.financesReceiptAdded }
+        assertThat(financeCalls).containsExactly("POST /api/clinics/1/finance/payment-history/PAY-40/receipt")
+        assertThat(classToTest.state.value.receiptBusy).isFalse()
+        assertThat(classToTest.state.value.addReceipt).isTrue()
+        assertThat(tracker.events).containsExactly(FinancesEvents.ReceiptAttached("appointment"))
+    }
+
+    @Test
+    fun `a 403 on Add receipt hides it`() {
+        val classToTest = panel(paidAtClinic)
+        receiptStatus = HttpStatusCode.Forbidden
+        classToTest.pickReceipt(DocumentPickerResult("u", "receipt.png", ByteArray(10)))
+        settle { !classToTest.state.value.receiptBusy && classToTest.state.value.banner != null }
+        assertThat(classToTest.state.value.addReceipt).isFalse()
+        // The clinics are read again (one read opened the panel).
+        settle { clinicReads.get() == 2 }
+        assertThat(clinicReads.get()).isEqualTo(2)
+        assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.financesReceiptFailed)
+        assertThat(classToTest.state.value.banner?.requestId).isEqualTo("req-receipt")
+        assertThat(tracker.events.single()).isInstanceOf(FinancesEvents.ReceiptAttachFailed::class.java)
+    }
+
+    @Test
+    fun `closing after an unknown outcome hides the payment actions until the day was read, and a failed read offers Retry`() {
+        val classToTest = panel(payInClinic)
+        classToTest.approvePayment()
+        failDay = today.toString()
+        sheetDropsTheDay()
+        classToTest.closeConfirm(true)
+        assertThat(classToTest.state.value.confirming).isNull()
+        assertThat(classToTest.state.value.paymentUnverified).isTrue()
+        settle { read.contains(today.toString()) }
+        assertThat(read).contains(today.toString())
+        Thread.sleep(100)
+        assertThat(classToTest.state.value.paymentUnverified).isTrue()
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+        assertThat(classToTest.state.value.canMarkNotCollected).isFalse()
+        // Another cache emission doesn't bring them back.
+        runBlocking { calendar.day(DayKey(LocalDate(2026, 11, 9))) }
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+
+        // The panel closed and opened again on the same visit: still locked, and it reads the day itself.
+        read.clear()
+        val again = opened(row)
+        assertThat(again.state.value.paymentUnverified).isTrue()
+        settle { read.contains(today.toString()) }
+        assertThat(read).contains(today.toString())
+        Thread.sleep(100)
+        assertThat(again.state.value.canConfirm).isFalse()
+
+        // Retry: the day reads now, so the server's row decides again.
+        failDay = null
+        read.clear()
+        again.verifyPayment()
+        settle { !again.state.value.paymentUnverified }
+        assertThat(read).contains(today.toString())
+        assertThat(again.state.value.paymentUnverified).isFalse()
+        assertThat(again.state.value.canConfirm).isTrue()
+        // Unlocked for good: a panel opened now starts unlocked.
+        assertThat(opened(row).state.value.paymentUnverified).isFalse()
+    }
+
+    @Test
+    fun `a plain cancel changes nothing`() {
+        val classToTest = panel(payInClinic)
+        classToTest.approvePayment()
+        classToTest.closeConfirm(false)
+        assertThat(classToTest.state.value.confirming).isNull()
+        assertThat(classToTest.state.value.paymentUnverified).isFalse()
+        assertThat(classToTest.state.value.canConfirm).isTrue()
+        assertThat(read).isEmpty()
+        assertThat(writes).isEmpty()
+    }
+
+    @Test
+    fun `a 403 hides the buttons`() {
+        val classToTest = panel(payInClinic)
+        classToTest.approvePayment()
+        failDay = today.toString()
+        classToTest.forbidden()
+        assertThat(classToTest.state.value.confirming).isNull()
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+        assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.financesNoAccessBody)
+        settle { clinicReads.get() == 2 }
+        assertThat(clinicReads.get()).isEqualTo(2)
+        settle { read.contains(today.toString()) }
+        Thread.sleep(100)
+        // The cached row (still saying "may confirm") is gone: another day arriving can't bring the button back.
+        runBlocking { calendar.day(DayKey(LocalDate(2026, 11, 9))) }
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+    }
+
+    @Test
+    fun `a not collected mark updates the row and says so`() {
+        val classToTest = panel(payInClinic)
+        classToTest.notCollected()
+        assertThat(classToTest.state.value.notCollecting?.appointmentId).isEqualTo(7L)
+        failDay = today.toString()
+        sheetDropsTheDay()
+        classToTest.notCollectedDone()
+        assertThat(classToTest.state.value.notCollecting).isNull()
+        assertThat(classToTest.state.value.appointment.paymentNotCollected).isTrue()
+        assertThat(classToTest.state.value.canConfirm).isTrue()
+        assertThat(classToTest.state.value.canMarkNotCollected).isFalse()
+        assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.financesNotCollectedDone)
     }
 }
