@@ -1947,9 +1947,7 @@ internal fun demoAppointment(
             .firstOrNull { it["appointmentId"]?.jsonPrimitive?.longOrNull == id } ?: return null
     val signed = asked != null && now >= asked + 15.seconds
     return JsonObject(
-        row.filterKeys {
-            it in setOf("startAt", "endAt", "patientId", "patientName", "location", "status", "paymentStatus", "reason")
-        } +
+        row.filterKeys { it in DEMO_APPOINTMENT_KEYS } +
             mapOf(
                 "id" to JsonPrimitive(id),
                 "doctorId" to JsonPrimitive(1),
@@ -1962,6 +1960,14 @@ internal fun demoAppointment(
             ),
     )
 }
+
+// The calendar row's keys the doctor's appointment answer carries, its payment facts too (BE-W10).
+private val DEMO_APPOINTMENT_KEYS =
+    setOf(
+        "startAt", "endAt", "patientId", "patientName", "location", "status", "paymentStatus", "reason",
+        "paymentChannel", "paymentRef", "serviceTitle", "paymentAmountMinor", "paymentCurrency", "clinicId",
+        "canConfirmPayment", "paymentNotCollected", "refundRequired",
+    )
 
 /** A demo visit's briefing: 101 ready, others failed; asked again, pending for 6 s and then ready. */
 internal fun demoBriefing(
@@ -2075,7 +2081,15 @@ internal fun demoCalendar(day: String?): JsonArray {
             "endAt" to JsonPrimitive(at(end)),
             "locationId" to JsonPrimitive(1),
             "locationLabel" to JsonPrimitive("Shifa Demo Clinic"),
-        ) + fields.associate { (k, v) -> k to if (v is Number) JsonPrimitive(v) else JsonPrimitive(v.toString()) },
+        ) +
+            fields.associate { (k, v) ->
+                k to
+                    when (v) {
+                        is Number -> JsonPrimitive(v)
+                        is Boolean -> JsonPrimitive(v)
+                        else -> JsonPrimitive(v.toString())
+                    }
+            },
     )
     val busy = date.dayOfMonth % 2 == 0
     val lunch = 13 * 60
@@ -2098,6 +2112,8 @@ internal fun demoCalendar(day: String?): JsonArray {
                         "paymentStatus" to "PAID",
                         "attachmentCount" to 1,
                         "briefingStatus" to "READY",
+                        // FU-D1: the clinic owes this patient a refund ("Refund owed" on the row and in the panel).
+                        "refundRequired" to true,
                     )
                 busy && m == 15 * 60 ->
                     row(

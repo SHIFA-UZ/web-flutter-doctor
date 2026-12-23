@@ -52,6 +52,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import shifa.doctor.data.consultation.VisitSummaryLabels
 import shifa.doctor.data.forms.Icd10Hit
+import shifa.doctor.data.model.AppointmentDetail
 import shifa.doctor.data.model.CalendarEntry
 import shifa.doctor.data.model.DocumentCategory
 import shifa.doctor.data.model.IcdSuggestion
@@ -212,6 +213,7 @@ import shifa.doctor.generated.resources.waitingForPatientSignature
 import shifa.doctor.ui.calendar.NoShowQuestion
 import shifa.doctor.ui.calendar.SlotPickSheet
 import shifa.doctor.ui.calendar.status
+import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.ui.documents.DocumentCard
 import shifa.doctor.ui.documents.DocumentEditSheets
 import shifa.doctor.ui.documents.DocumentUploadViewModel
@@ -224,6 +226,7 @@ import shifa.doctor.ui.documents.documentTitle
 import shifa.doctor.ui.documents.rememberUploadSources
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
+import shifa.doctor.ui.finances.SheetOutcome
 import shifa.doctor.ui.navigation.Notice
 import shifa.doctor.ui.navigation.ShellNotice
 import shifa.doctor.ui.patients.ChronicWarning
@@ -353,6 +356,9 @@ class VisitActions(
     val takePhoto: () -> Unit = {},
     val choosePhoto: () -> Unit = {},
     val removePhoto: (Int) -> Unit = {},
+    // FU-D1: "Approve payment" opens the confirm sheet (the screen hosts it); Retry after an unknown outcome.
+    val approvePayment: () -> Unit = {},
+    val verifyPayment: () -> Unit = {},
 )
 
 /**
@@ -390,6 +396,8 @@ fun VisitScreen(
     val planState by viewModel.plan.state.collectAsStateWithLifecycle()
     // Flow 05/14: the slot picker for a follow-up, its open stamp; null when closed.
     var followUp by remember { mutableStateOf<Long?>(null) }
+    // The visit as it was when "Approve payment" was tapped: a poll replacing the visit can't close the sheet mid-way.
+    var approving by remember { mutableStateOf<AppointmentDetail?>(null) }
     val videoState = viewModel.video?.state?.collectAsStateWithLifecycle()?.value
     val callPart = viewModel.video?.let { v -> videoState?.let { VideoPart(it, v.call) } }
     LifecycleResumeEffect(viewModel) {
@@ -541,6 +549,8 @@ fun VisitScreen(
             takePhoto = { pick(camera) },
             choosePhoto = { pick(gallery) },
             removePhoto = viewModel::removePhoto,
+            approvePayment = { approving = state.visit },
+            verifyPayment = viewModel::verifyPayment,
         )
     // Dictation for the notes fields (AI-06); the AI scribe (SCRIBE-01) has its own recorder, its state passed down.
     CompositionLocalProvider(LocalDictation provides rememberDictation()) {
@@ -588,6 +598,18 @@ fun VisitScreen(
                 key ->
             ProfileSheet({ actions.plan.open(null) }) { PlanFulfilSheet(key, planState, actions.plan) }
         }
+    }
+    approving?.let { visit ->
+        VisitConfirmSheet(
+            visit,
+            onEnd = { outcome, financeAccess ->
+                approving = null
+                if (outcome == null) unverifiedPayments += visit.id
+                viewModel.ui { it.afterConfirm(outcome, financeAccess) }
+                if (outcome !is SheetOutcome.Confirmed) viewModel.verifyPayment()
+            },
+            onCancel = { approving = null },
+        )
     }
     if (state.askNoShow) {
         NoShowQuestion(
@@ -1063,6 +1085,8 @@ private fun NotesCard(
         block = true,
     )
     // DENTAL-03: the patient's treatment plan, while the visit is open.
+    // The server decides when a payment can be confirmed, also for a completed visit.
+    ApprovePaymentButton(state, actions)
     if (state.visit?.completed != true) {
         BookedPaidNote(state.visit)
         PlanPanel(plan, state.mode == VisitMode.Dental, state.dental, actions.plan)

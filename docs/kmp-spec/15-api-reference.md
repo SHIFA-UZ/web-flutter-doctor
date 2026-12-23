@@ -328,10 +328,14 @@ reads `me/clinics` again. Doctor filter options of History and Insights come fro
 - `GET /api/calendar` appointment rows (`CalendarEntryDto`): `paymentChannel`, `paymentRef`, `serviceTitle`,
   `paymentAmountMinor`, `paymentCurrency` (the booked price), `clinicId` (the clinic that holds the visit's payment;
   null when the payment belongs to no clinic), `canConfirmPayment` (the server's decision: clinic, role, state, visit
-  day reached), `paymentNotCollected`. The backend also sends `paymentNumber`, `paidAt`, `serviceId`, `paymentType`,
-  `refundRequired`; the app does not read them.
+  day reached), `paymentNotCollected`, `refundRequired` (Boolean, default false: the clinic owes the patient a refund;
+  the row and the appointment panel show "Refund owed"). The backend also sends `paymentNumber`, `paidAt`,
+  `serviceId`, `paymentType`; the app does not read them.
 - `GET /api/appointments/{id}` (`AppointmentDetail`): the same server fields; the app reads `paymentRef`,
-  `paymentChannel`, `serviceTitle` (the visit's booked-service note).
+  `paymentChannel`, `serviceTitle` (the visit's booked-service note) and `paymentAmountMinor`, `paymentCurrency`,
+  `clinicId`, `canConfirmPayment`, `paymentNotCollected`, `refundRequired` (all optional, false or null when absent):
+  the visit screen's "Approve payment", and the appointment panel's payment facts when it opens on a row that no
+  cached calendar day holds (a plan's visit).
 - `paymentStatus` gains no value: a desk confirmation is `PAID` + `paymentChannel = CLINIC`.
 
 #### 2.14.3 Old desk payment routes

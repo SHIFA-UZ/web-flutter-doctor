@@ -356,6 +356,20 @@ class DemoBackendTest {
         }
 
     @Test
+    fun `demo visit 101 owes a refund on its calendar row and in its appointment answer`() =
+        runTest {
+            val day =
+                shifa.doctor.data.calendar.CalendarRepository({ client })
+                    .day(shifa.doctor.data.calendar.DayKey(kotlinx.datetime.LocalDate(2026, 11, 4))).getOrThrow()
+                    .filterIsInstance<shifa.doctor.data.model.CalendarEntry.Appointment>()
+            assertThat(day.single { it.appointmentId == 101L }.refundRequired).isTrue()
+            assertThat(day.single { it.appointmentId == 102L }.refundRequired).isFalse()
+            val detail = shifa.doctor.data.appointments.AppointmentsRepository { client }.detail(101).getOrThrow()
+            assertThat(detail.refundRequired).isTrue()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
     fun `appointment cancel, change and the payment reminder answer locally`() =
         runTest {
             val repo = shifa.doctor.data.appointments.AppointmentsRepository { client }

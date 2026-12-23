@@ -69,6 +69,7 @@ import shifa.doctor.data.documents.documentsRepository
 import shifa.doctor.data.finance.FinancesRepository
 import shifa.doctor.data.finance.financesRepository
 import shifa.doctor.data.model.ApiException
+import shifa.doctor.data.model.AppointmentDetail
 import shifa.doctor.data.model.CalendarEntry
 import shifa.doctor.data.model.DayOccupancy
 import shifa.doctor.data.model.PatientDocument
@@ -315,7 +316,7 @@ class AppointmentPanelViewModel(
                 appointment,
                 clock,
                 doctorId = doctorId,
-                paymentUnverified = appointment.appointmentId in unverifiedVisits,
+                paymentUnverified = appointment.appointmentId in unverifiedPayments,
             ).withClinics(clinics.state.value),
         )
     private val onBehalf = doctorId != null
@@ -332,8 +333,11 @@ class AppointmentPanelViewModel(
         coroutineScope {
             launch { calendar.state.collect(::onCache) }
             launch { clinics.state.collect { c -> _state.update { it.withClinics(c) } } }
+            // A row no cached day holds (an opener built it, e.g. a plan's visit) lacks the server's payment facts: the
+            // visit's own answer brings them. A cached row has them already, and onCache keeps it live.
+            if (!inCache()) launch { readPayment() }
             // Shown (again) on a visit whose payment is not verified yet, by this panel or another: lock and check now.
-            if (_state.value.appointment.appointmentId in unverifiedVisits) {
+            if (_state.value.appointment.appointmentId in unverifiedPayments) {
                 _state.update { it.copy(paymentUnverified = true) }
                 verifyPayment()
             }
@@ -342,6 +346,19 @@ class AppointmentPanelViewModel(
                 _state.update { it.copy(now = it.clock.nowInstant()) }
             }
         }
+
+    private fun inCache(): Boolean {
+        val s = _state.value
+        return calendar.state.value.days[s.key(date)].orEmpty().any {
+            it is CalendarEntry.Appointment && it.appointmentId == s.appointment.appointmentId
+        }
+    }
+
+    private suspend fun readPayment() {
+        val asked = _state.value.appointment
+        val visit = appointments.detail(asked.appointmentId).getOrNull() ?: return
+        _state.update { it.withVisitPayment(asked, visit) }
+    }
 
     private fun onCache(cache: CalendarCache) =
         _state.update { s ->
@@ -630,7 +647,7 @@ class AppointmentPanelViewModel(
     fun closeConfirm(unknownOutcome: Boolean) {
         _state.update { it.copy(confirming = null, paymentUnverified = it.paymentUnverified || unknownOutcome) }
         if (!unknownOutcome) return
-        unverifiedVisits += _state.value.appointment.appointmentId
+        unverifiedPayments += _state.value.appointment.appointmentId
         verifyPayment()
     }
 
@@ -663,7 +680,7 @@ class AppointmentPanelViewModel(
             // Verified only when the fresh day holds this visit (an empty or partly unreadable day proves nothing).
             val day = calendar.state.value.days[_state.value.key(date)].orEmpty()
             val unverified = day.none { it is CalendarEntry.Appointment && it.appointmentId == id }
-            if (!unverified) unverifiedVisits -= id
+            if (!unverified) unverifiedPayments -= id
             _state.update { it.copy(paymentUnverified = unverified) }
         }
     }
@@ -713,9 +730,6 @@ class AppointmentPanelViewModel(
     private fun patient(s: PanelUiState) = s.appointment.patientName.orEmpty()
 
     private companion object {
-        // Visits whose confirm had an unknown outcome and no panel has read since: rule 14 holds when one is reopened.
-        // ponytail: in memory only; an app restart forgets it (the server still refuses a second payment with 409).
-        val unverifiedVisits = mutableSetOf<Long>()
         const val SOURCE = "appointment"
         val TICK = 30.seconds
         const val NO_SHOW = "NO_SHOW"
@@ -767,6 +781,36 @@ class AppointmentPanelViewModel(
         }
     }
 }
+
+/**
+ * Visits whose confirm had an unknown outcome and that no fresh read has checked since (section 5, rule 14), from the
+ * panel or the visit screen: their payment actions stay hidden until one has.
+ * ponytail: in memory only; an app restart forgets it (the server still refuses a second payment with 409).
+ */
+internal val unverifiedPayments = mutableSetOf<Long>()
+
+/**
+ * The server's payment facts of [visit] (`GET appointments/{id}`) on the row [asked] for; the rest of the row stays. A
+ * row that changed meanwhile (a confirm, the live row from a day read) is newer than this answer and stays.
+ */
+internal fun PanelUiState.withVisitPayment(
+    asked: CalendarEntry.Appointment,
+    visit: AppointmentDetail,
+) = if (appointment != asked) this else copy(appointment = asked.withPayment(visit))
+
+private fun CalendarEntry.Appointment.withPayment(visit: AppointmentDetail) =
+    copy(
+        paymentStatus = visit.paymentStatus ?: paymentStatus,
+        paymentChannel = visit.paymentChannel,
+        paymentRef = visit.paymentRef,
+        serviceTitle = visit.serviceTitle,
+        paymentAmountMinor = visit.paymentAmountMinor,
+        paymentCurrency = visit.paymentCurrency,
+        clinicId = visit.clinicId,
+        canConfirmPayment = visit.canConfirmPayment,
+        paymentNotCollected = visit.paymentNotCollected,
+        refundRequired = visit.refundRequired,
+    )
 
 private fun PanelUiState.withClinics(c: ClinicsState) =
     copy(
@@ -1109,6 +1153,8 @@ private fun PaymentActions(
             }
         }
     }
+    // The way to the refund is To payment below, when the user may open it.
+    if (a.refundRequired) RefundOwedChip()
     if (state.canConfirm) {
         ShifaSecondaryButton(tr(Res.string.financesApprovePayment), actions.approvePayment, Modifier.fillMaxWidth())
     }

@@ -46,6 +46,11 @@ data class AppointmentDetail(
     val paymentRef: String? = null,
     val paymentChannel: String? = null,
     val serviceTitle: String? = null,
+    // The rest of the visit's payment facts, as on the calendar row (CalendarEntryDto); a missing flag hides actions.
+    val clinicId: Long? = null,
+    val canConfirmPayment: Boolean = false,
+    val paymentNotCollected: Boolean = false,
+    val refundRequired: Boolean = false,
     val signatureRequested: Boolean = false,
     val patientSignedAt: String? = null,
     val patientSignatureImageBase64: String? = null,

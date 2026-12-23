@@ -80,9 +80,18 @@ class AppointmentPanelViewModelTest {
     private var receiptStatus = HttpStatusCode.OK
     private val clinicReads = java.util.concurrent.atomic.AtomicInteger()
     private val financeCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    // FU-D1: `GET appointments/{id}` (the visit's own payment facts).
+    private var detailJson =
+        """{"id":7,"paymentStatus":"PAY_IN_CLINIC","paymentAmountMinor":15000000,"paymentCurrency":"UZS","serviceTitle":"Consultation","clinicId":1,"canConfirmPayment":true,"refundRequired":true}"""
+    private val detailReads = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val engine =
         MockEngine { req ->
             val json = headersOf(HttpHeaders.ContentType, "application/json")
+            if (req.method == HttpMethod.Get && req.url.encodedPath.matches(Regex("/api/appointments/\\d+"))) {
+                detailReads += req.url.encodedPath
+                return@MockEngine respond(detailJson, HttpStatusCode.OK, json)
+            }
             if (req.method == HttpMethod.Get) {
                 val day = req.url.parameters["day"]!!
                 read += day
@@ -751,5 +760,72 @@ class AppointmentPanelViewModelTest {
         assertThat(classToTest.state.value.canConfirm).isTrue()
         assertThat(classToTest.state.value.canMarkNotCollected).isFalse()
         assertThat(classToTest.state.value.banner?.text).isEqualTo(Res.string.financesNotCollectedDone)
+    }
+
+    // --- FU-D1: every opener gets the server's payment facts ---
+
+    // A row an opener built itself (a plan's visit, ClinicPlans), on a day no one has read: no payment facts.
+    private val planRow =
+        CalendarEntry.Appointment(
+            Instant.parse("2026-11-10T05:00:00Z"),
+            Instant.parse("2026-11-10T05:30:00Z"),
+            7,
+            14,
+            "A",
+            null,
+            "CONFIRMED",
+            "PAY_IN_CLINIC",
+            "",
+            null,
+        )
+
+    @Test
+    fun `a row no cached day holds gets the server's payment facts from the visit, a cached row is not read again`() {
+        val cached = opened()
+        settle { cached.state.value.day.isNotEmpty() }
+        Thread.sleep(50)
+        assertThat(detailReads).isEmpty()
+
+        val classToTest = opened(planRow)
+        settle { classToTest.state.value.canConfirm }
+        assertThat(detailReads).containsExactly("/api/appointments/7")
+        val a = classToTest.state.value.appointment
+        assertThat(a.clinicId).isEqualTo(1L)
+        assertThat(a.paymentAmountMinor).isEqualTo(15_000_000L)
+        assertThat(a.refundRequired).isTrue()
+        // The rest of the row stays the opener's.
+        assertThat(a.start).isEqualTo(planRow.start)
+        assertThat(classToTest.state.value.confirmTarget(3)?.currency).isEqualTo("UZS")
+    }
+
+    @Test
+    fun `an old backend's visit answer without the flag shows no button`() {
+        detailJson = """{"id":7,"paymentStatus":"PAY_IN_CLINIC","serviceTitle":"Consultation"}"""
+        val classToTest = opened(planRow)
+        // The answer was taken (its service shows), and without the flag there is no button.
+        settle { classToTest.state.value.appointment.serviceTitle != null }
+        assertThat(detailReads).containsExactly("/api/appointments/7")
+        assertThat(classToTest.state.value.appointment.serviceTitle).isEqualTo("Consultation")
+        assertThat(classToTest.state.value.canConfirm).isFalse()
+    }
+
+    @Test
+    fun `a visit answer that arrives after the row changed does not overwrite it`() {
+        val asked = planRow.copy(paymentCurrency = "UZS", clinicId = 1, canConfirmPayment = true)
+        val answer =
+            shifa.doctor.data.model.AppointmentDetail(
+                id = 7,
+                paymentStatus = "PAY_IN_CLINIC",
+                paymentCurrency = "UZS",
+                clinicId = 1,
+                canConfirmPayment = true,
+                refundRequired = true,
+            )
+        // Confirmed meanwhile: the local row stays, so the button can't come back.
+        val paid = asked.copy(paymentStatus = "PAID", paymentRef = "PAY-40", canConfirmPayment = false)
+        val confirmed = PanelUiState(paid, clock)
+        assertThat(confirmed.withVisitPayment(asked, answer)).isEqualTo(confirmed)
+        // Unchanged: the answer's facts are taken.
+        assertThat(PanelUiState(asked, clock).withVisitPayment(asked, answer).appointment.refundRequired).isTrue()
     }
 }

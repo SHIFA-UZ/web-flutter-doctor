@@ -38,6 +38,8 @@ data class CalendarEntryDto(
     val clinicId: Long? = null,
     val canConfirmPayment: Boolean = false,
     val paymentNotCollected: Boolean = false,
+    // Paid, then cancelled (or paid after a refund): the clinic owes the patient a refund (BE-W2).
+    val refundRequired: Boolean = false,
 )
 
 /** A calendar row on the doctor's day (03 §7): times are UTC instants; screens show them through `PracticeClock`. */
@@ -83,6 +85,7 @@ sealed interface CalendarEntry {
         val clinicId: Long? = null,
         val canConfirmPayment: Boolean = false,
         val paymentNotCollected: Boolean = false,
+        val refundRequired: Boolean = false,
     ) : CalendarEntry {
         val kind: VisitKind get() = VisitKind.of(videoFlag, location)
 
@@ -142,6 +145,7 @@ sealed interface CalendarEntry {
                         dto.clinicId,
                         dto.canConfirmPayment,
                         dto.paymentNotCollected,
+                        dto.refundRequired,
                     )
                 "BLOCKED" -> Blocked(start, end, dto.blockId, dto.blockReason, dto.locationId, dto.locationLabel)
                 else -> FreeSlot(start, end, dto.locationId, dto.locationLabel)

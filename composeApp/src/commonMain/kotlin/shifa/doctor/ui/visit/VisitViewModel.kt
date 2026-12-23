@@ -97,6 +97,7 @@ import shifa.doctor.generated.resources.saveFailed
 import shifa.doctor.generated.resources.scribeUploadFailed
 import shifa.doctor.generated.resources.signatureRequestFailed
 import shifa.doctor.generated.resources.summaryNotSaved
+import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.navigation.Notice
 import shifa.doctor.ui.navigation.ShellNotice
@@ -219,6 +220,8 @@ data class VisitUiState(
     val photoSheet: PhotoKind? = null,
     val photoPending: PhotoKind? = null,
     val cameraDenied: Boolean = false,
+    // FU-D1: a payment confirm (here or in the panel) had an unknown outcome and no read has checked it since.
+    val paymentUnverified: Boolean = false,
 ) {
     val kind: VisitKind get() = visit?.kind ?: VisitKind.InPerson
 
@@ -262,7 +265,7 @@ class VisitViewModel(
     videoRepo: VideoRepository = videoRepository,
     private val tracker: Tracker = Tracking,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(VisitUiState())
+    private val _state = MutableStateFlow(VisitUiState(paymentUnverified = appointmentId in unverifiedPayments))
     val state: StateFlow<VisitUiState> = _state.asStateFlow()
 
     val notes =
@@ -924,6 +927,20 @@ class VisitViewModel(
     }
 
     fun ui(change: (VisitUiState) -> VisitUiState) = _state.update(change)
+
+    /**
+     * The visit's payment facts read again after a confirm that didn't end confirmed (FU-D1), and Retry: the server's
+     * fields decide what shows (the paid note, or the button again). Only the payment fields are taken, so an End or a
+     * signature meanwhile stays. A failed read keeps an unverified payment locked.
+     */
+    fun verifyPayment() {
+        viewModelScope.launch {
+            appointments.detail(appointmentId).onSuccess { d ->
+                unverifiedPayments -= appointmentId
+                _state.update { it.copy(visit = it.visit?.withPaymentOf(d), paymentUnverified = false) }
+            }
+        }
+    }
 
     /** DENTAL-03: the plan's part of the summary: lines completed and the payment in this visit; null when neither. */
     private fun planSummary(labels: EndLabels): VisitSummaryPlan? {

@@ -30,8 +30,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -86,6 +89,7 @@ import shifa.doctor.generated.resources.expired
 import shifa.doctor.generated.resources.filter
 import shifa.doctor.generated.resources.financesNotCollected
 import shifa.doctor.generated.resources.financesPaymentConfirmedChip
+import shifa.doctor.generated.resources.financesRefundOwed
 import shifa.doctor.generated.resources.freeSlot
 import shifa.doctor.generated.resources.freeSlots
 import shifa.doctor.generated.resources.hiddenByFilters
@@ -688,14 +692,29 @@ internal fun AgendaRow(
             val place = place(entry)
             // Compact: the status, (video, pay in clinic) the payment and the place, like the board's summary.
             // The states come first and the line may wrap once, so a long place or locale cuts the place, never a state.
+            // "Refund owed" in the warning tone, as its chip.
+            val owed = (entry as? CalendarEntry.Appointment)?.refundRequired == true
+            val refund = if (owed) tr(Res.string.financesRefundOwed) else null
             val summary =
                 listOfNotNull(
                     (entry as? CalendarEntry.Appointment)?.let { status(it.status)?.first },
                     (entry as? CalendarEntry.Appointment)?.takeIf { it.showsPayment }?.let {
                         payment(it.paymentStatus, it.paymentChannel, it.paymentNotCollected)?.first
                     },
+                    refund,
                     place,
-                ).joinToString(" · ").ifEmpty { null }
+                ).takeIf { it.isNotEmpty() }?.let { parts ->
+                    buildAnnotatedString {
+                        parts.forEachIndexed { i, part ->
+                            if (i > 0) append(" · ")
+                            if (part == refund) {
+                                withStyle(SpanStyle(color = ShifaColors.Text.Warning)) { append(part) }
+                            } else {
+                                append(part)
+                            }
+                        }
+                    }
+                }
             if (!details && summary != null) {
                 Text(
                     summary,
@@ -803,6 +822,7 @@ private fun Chips(
                 ProfileChip(label, bg, ink)
             }
         }
+        if (entry.refundRequired) RefundOwedChip()
     }
 }
 
@@ -908,6 +928,11 @@ internal fun payment(
         else -> Triple(code, ShifaColors.Bg.Canvas, ShifaColors.Text.Secondary)
     }
 }
+
+/** "Refund owed" (the server's `refundRequired`): warning tone, like the other unsettled payment chips. */
+@Composable
+internal fun RefundOwedChip() =
+    ProfileChip(tr(Res.string.financesRefundOwed), ShifaColors.Bg.WarningSubtle, ShifaColors.Text.Warning)
 
 /** "30 min", "1 h", "1 h 30 min". */
 @Composable
