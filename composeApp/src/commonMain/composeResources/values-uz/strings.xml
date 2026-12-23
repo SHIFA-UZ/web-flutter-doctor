@@ -1484,6 +1484,7 @@
     <string name="financesRefundInFull">To'liq qaytarish · %1$s</string>
     <string name="financesRefundKept">Qoladi: %1$s</string>
     <string name="financesRefundLeft">Qaytarish mumkin</string>
+    <string name="financesRefundOwed">Qaytarish kerak</string>
     <string name="financesRefundPart">%1$s qaytarish</string>
     <string name="financesRefundPayment">To'lovni qaytarish</string>
     <string name="financesRefundReasonCancelled">Qabul bekor qilindi</string>

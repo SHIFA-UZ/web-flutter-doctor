@@ -56,7 +56,6 @@ import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.allStatuses
 import shifa.doctor.generated.resources.clearFilters
 import shifa.doctor.generated.resources.clinicFinanceLoadFailed
-import shifa.doctor.generated.resources.clinicFinanceMonthAllTime
 import shifa.doctor.generated.resources.clinicTreatmentPlansPaymentStatus
 import shifa.doctor.generated.resources.doctor
 import shifa.doctor.generated.resources.financesAllChannels
@@ -76,10 +75,6 @@ import shifa.doctor.generated.resources.financesHistorySearchHint
 import shifa.doctor.generated.resources.financesInApp
 import shifa.doctor.generated.resources.financesMethodOn
 import shifa.doctor.generated.resources.financesPeriod
-import shifa.doctor.generated.resources.financesPeriodLast30
-import shifa.doctor.generated.resources.financesPeriodLast3Months
-import shifa.doctor.generated.resources.financesPeriodLast6Months
-import shifa.doctor.generated.resources.financesPeriodThisMonth
 import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.financesShowAllPayments
 import shifa.doctor.generated.resources.financesSortA11y
@@ -583,13 +578,7 @@ private fun Filters(
                     open,
                     3,
                     tr(Res.string.financesPeriod),
-                    listOf(
-                        "all" to tr(Res.string.clinicFinanceMonthAllTime),
-                        "mtd" to tr(Res.string.financesPeriodThisMonth),
-                        "30d" to tr(Res.string.financesPeriodLast30),
-                        "3m" to tr(Res.string.financesPeriodLast3Months),
-                        "6m" to tr(Res.string.financesPeriodLast6Months),
-                    ),
+                    periods(all = true).map { (code, label) -> code to tr(label) },
                     state.period,
                     actions.period,
                     it,
@@ -670,7 +659,11 @@ private fun Table(
                         ),
                     )
                 }
-            else -> StatusBadge(statusLabel(row.status, row.channel), tone = statusTone(row.status))
+            else ->
+                Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
+                    StatusBadge(statusLabel(row.status, row.channel), tone = statusTone(row.status))
+                    if (row.refundDue) RefundOwedBadge()
+                }
         }
     }
 }
@@ -715,7 +708,11 @@ private fun Card(
         )
     }
     small("${historyCellText(row.serviceTitle)} · ${historyCellText(historyTimeText(row.paidAt, state.zone))}")
-    ShifaTag(channelLabel(row.channel))
+    // Beside the channel, not the status: two badges there would push the reference off a 320 wide phone.
+    Row(horizontalArrangement = Arrangement.spacedBy(ShifaSize.S8), verticalAlignment = Alignment.CenterVertically) {
+        ShifaTag(channelLabel(row.channel))
+        if (row.refundDue) RefundOwedBadge()
+    }
 }
 
 /** The server's range, count and per-currency sums (whole filtered set), and its page count. */

@@ -33,6 +33,8 @@ import kotlinx.serialization.json.put
 import shifa.doctor.data.api.apiJson
 import shifa.doctor.data.model.CatalogItem
 import shifa.doctor.utils.currentInstant
+import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * The demo clinic's Finances (DOC-2), in memory, answered in the backend's shapes (exec/doctor-app.md section 4):
@@ -92,10 +94,12 @@ internal class DemoFinances(
         val reference: String? = null,
         val refunds: MutableList<Refund> = mutableListOf(),
         var receipt: Triple<ByteArray, String, Instant>? = null,
+        var refundRequired: Boolean = false, // the visit's flag (a paid visit cancelled)
     ) {
         val ref: String get() = "PAY-$number"
         val refundedMinor: Long get() = refunds.sumOf { it.amountMinor }
         val collectedMinor: Long get() = amountMinor - refundedMinor
+        val refundDue: Boolean get() = refundRequired && collectedMinor > 0
         val status: String get() =
             when {
                 refundedMinor == 0L -> "PAID"
@@ -585,6 +589,7 @@ internal class DemoFinances(
         put("doctorId", p.doctorId)
         put("doctorName", DOCTORS[p.doctorId])
         put("hasReceipt", p.receipt != null)
+        put("refundDue", p.refundDue)
         more()
     }
 
@@ -742,11 +747,16 @@ internal class DemoFinances(
             more()
         }
 
-        // Percentages round half up, as the backend's.
+        // Percentages round half away from zero (HALF_UP), as the backend's. A ratio, not an amount: in Double so no
+        // product of two large amounts can overflow and wrap into the ±999 range.
         fun percent(
             part: Long,
             whole: Long,
-        ) = if (whole == 0L) null else (part * 200 + whole).floorDiv(2 * whole).toInt()
+        ): Long? {
+            if (whole == 0L) return null
+            val rounded = floor(abs(part.toDouble()) * 100 / whole + 0.5).toLong()
+            return if (part < 0) -rounded else rounded
+        }
 
         fun share(part: Long) = percent(part, collected)
         val app = rows.filter { it.channel == "APP" }
@@ -786,7 +796,8 @@ internal class DemoFinances(
                 "collected",
                 sums(rows) {
                     put("previousCollectedMinor", previous)
-                    put("deltaPercent", percent(collected - previous, previous))
+                    // As the backend: no change figure beyond ±999 % (no meaningful comparison).
+                    put("deltaPercent", percent(collected - previous, previous)?.takeIf { it in -999L..999L })
                 },
             )
             put("app", sums(app) { put("sharePercent", share(app.sumOf { it.collectedMinor })) })
@@ -934,8 +945,10 @@ internal class DemoFinances(
             )
         }.sortedByDescending { it.paidAt }.toMutableList().also { list ->
             fun pay(n: Long) = list.first { it.number == n }
-            // PAY-102 partly refunded, PAY-107 refunded in full, two clinic payments with a receipt.
+            // PAY-102 partly refunded with its visit cancelled (a refund is owed), PAY-107 refunded in full, two clinic
+            // payments with a receipt.
             pay(102).refunds += Refund(301, 5_000_000, "OVERCHARGE", pay(102).paidAt.plus(1, DateTimeUnit.DAY, ZONE))
+            pay(102).refundRequired = true
             pay(
                 107,
             ).refunds += Refund(302, 15_000_000, "VISIT_CANCELLED", pay(107).paidAt.plus(2, DateTimeUnit.DAY, ZONE))

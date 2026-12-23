@@ -29,6 +29,7 @@ import shifa.doctor.data.model.PaymentTotals
 import shifa.doctor.data.tracking.Tracker
 import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
+import shifa.doctor.generated.resources.clinicFinanceMonthAllTime
 import shifa.doctor.generated.resources.clinicPaymentMethodCard
 import shifa.doctor.generated.resources.clinicPaymentMethodCash
 import shifa.doctor.generated.resources.financesAllDoctors
@@ -38,9 +39,14 @@ import shifa.doctor.generated.resources.financesAtClinic
 import shifa.doctor.generated.resources.financesInApp
 import shifa.doctor.generated.resources.financesMethodBankTransfer
 import shifa.doctor.generated.resources.financesPaymentConfirmedChip
+import shifa.doctor.generated.resources.financesPeriodLast30
+import shifa.doctor.generated.resources.financesPeriodLast3Months
+import shifa.doctor.generated.resources.financesPeriodLast6Months
+import shifa.doctor.generated.resources.financesPeriodThisMonth
 import shifa.doctor.generated.resources.financesReceiptFailed
 import shifa.doctor.generated.resources.financesReceiptTooLarge
 import shifa.doctor.generated.resources.financesReceiptWrongType
+import shifa.doctor.generated.resources.financesRefundOwed
 import shifa.doctor.generated.resources.financesStatusPartlyRefunded
 import shifa.doctor.generated.resources.financesStatusRefundPending
 import shifa.doctor.generated.resources.financesUnavailable
@@ -62,6 +68,7 @@ import shifa.doctor.ui.widgets.ShifaDropdown
 import shifa.doctor.ui.widgets.ShifaIconButton
 import shifa.doctor.ui.widgets.ShifaIconButtonVariant
 import shifa.doctor.ui.widgets.ShifaSecondaryButton
+import shifa.doctor.ui.widgets.StatusBadge
 import shifa.doctor.ui.widgets.StatusTone
 import shifa.doctor.utils.DocumentPickerResult
 import shifa.doctor.utils.Money
@@ -113,6 +120,19 @@ internal fun statusLabel(
         "REFUND_PENDING" -> tr(Res.string.financesStatusRefundPending)
         else -> status.orEmpty()
     }
+
+/** The warning beside a line's status when the server says a refund is owed (`refundDue`). */
+@Composable
+internal fun RefundOwedBadge() = StatusBadge(tr(Res.string.financesRefundOwed), tone = StatusTone.Warn)
+
+/** The period choices of History and Insights, shortest first; History adds "All time" at the end ([all]). */
+internal fun periods(all: Boolean): List<Pair<String, StringResource>> =
+    listOf(
+        "mtd" to Res.string.financesPeriodThisMonth,
+        "30d" to Res.string.financesPeriodLast30,
+        "3m" to Res.string.financesPeriodLast3Months,
+        "6m" to Res.string.financesPeriodLast6Months,
+    ) + listOfNotNull(("all" to Res.string.clinicFinanceMonthAllTime).takeIf { all })
 
 internal fun statusTone(status: String?): StatusTone =
     when (status) {

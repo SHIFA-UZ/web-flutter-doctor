@@ -234,6 +234,14 @@ class RefundViewModelTest {
     }
 
     @Test
+    fun `a full UZS refund typed in whole sums sends the tiyin too`() {
+        val classToTest = vm(partly.copy(refundableMinor = 1_234_567))
+        classToTest.amount("12 345")
+        classToTest.sendAndWait()
+        assertThat(writes.single()).isEqualTo("""$refundPath {"amountMinor":1234567,"route":"CLINIC"}""")
+    }
+
+    @Test
     fun `after a lost answer everything is locked and retry sends the same body with the same key`() {
         refundAnswers += null
         val classToTest = vm()

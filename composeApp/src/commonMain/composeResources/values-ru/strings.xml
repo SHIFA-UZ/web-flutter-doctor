@@ -1484,6 +1484,7 @@
     <string name="financesRefundInFull">Вернуть полностью · %1$s</string>
     <string name="financesRefundKept">Остаётся %1$s</string>
     <string name="financesRefundLeft">Можно вернуть</string>
+    <string name="financesRefundOwed">Нужен возврат</string>
     <string name="financesRefundPart">Вернуть %1$s</string>
     <string name="financesRefundPayment">Вернуть оплату</string>
     <string name="financesRefundReasonCancelled">Приём отменён</string>

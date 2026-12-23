@@ -382,6 +382,7 @@ private fun Payment(
         verticalArrangement = Arrangement.spacedBy(ShifaSize.S8),
     ) {
         StatusBadge(statusLabel(p.status, p.channel), tone = statusTone(p.status))
+        if (p.refundDue) RefundOwedBadge()
         p.channel?.let { ShifaTag(channelLabel(it)) }
     }
     Text(

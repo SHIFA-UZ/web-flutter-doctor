@@ -145,6 +145,7 @@ data class HistoryPayment(
     val doctorId: Long? = null,
     val doctorName: String? = null,
     val hasReceipt: Boolean = false,
+    val refundDue: Boolean = false, // the visit owes a refund and this line still holds money
 )
 
 /** One currency's sums over the whole filtered History. Not a [CurrencyTotal]: other field names. */
@@ -209,6 +210,7 @@ data class PaymentDetail(
     val doctorId: Long? = null,
     val doctorName: String? = null,
     val hasReceipt: Boolean = false,
+    val refundDue: Boolean = false, // as on the History row
     val confirmedByName: String? = null,
     val note: String? = null,
     val reference: String? = null,
@@ -249,7 +251,7 @@ data class InsightSums(
     val refundedMinor: Long = 0,
     val refundCount: Long = 0,
     val collectedMinor: Long = 0,
-    val deltaPercent: Int? = null,
+    val deltaPercent: Int? = null, // null: nothing collected before, or beyond ±999 % (no meaningful change)
     val sharePercent: Int? = null,
 )
 

@@ -121,4 +121,10 @@ class FinancesLabelsTest {
         runBlocking {
             assertThat(clinics("").doctorOptions(1)).isEmpty()
         }
+
+    @Test
+    fun `history and insights list the periods shortest first and only history has all time, last`() {
+        assertThat(periods(all = false).map { it.first }).containsExactly("mtd", "30d", "3m", "6m").inOrder()
+        assertThat(periods(all = true).map { it.first }).containsExactly("mtd", "30d", "3m", "6m", "all").inOrder()
+    }
 }

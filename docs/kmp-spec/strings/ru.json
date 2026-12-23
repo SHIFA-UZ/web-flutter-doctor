@@ -3104,6 +3104,7 @@
   "financesRefundFull": "Полностью · {amount}",
   "financesRefundInFull": "Вернуть полностью · {amount}",
   "financesRefundTooMuch": "Можно вернуть не больше {amount}",
+  "financesRefundOwed": "Нужен возврат",
   "financesRefundTo": "Куда вернуть",
   "financesRefundRouteClinic": "Возврат в клинике",
   "financesRefundRouteCard": "На карту пациента",

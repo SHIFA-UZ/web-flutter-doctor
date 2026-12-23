@@ -84,10 +84,6 @@ import shifa.doctor.generated.resources.financesNoPaidVisits
 import shifa.doctor.generated.resources.financesNoPaymentsInPeriod
 import shifa.doctor.generated.resources.financesPaymentsCount
 import shifa.doctor.generated.resources.financesPeriod
-import shifa.doctor.generated.resources.financesPeriodLast30
-import shifa.doctor.generated.resources.financesPeriodLast3Months
-import shifa.doctor.generated.resources.financesPeriodLast6Months
-import shifa.doctor.generated.resources.financesPeriodThisMonth
 import shifa.doctor.generated.resources.financesRefundsCount
 import shifa.doctor.generated.resources.financesShareOfCollected
 import shifa.doctor.generated.resources.financesToApproveFoot
@@ -137,7 +133,7 @@ import kotlin.math.ceil
 
 @Stable
 data class InsightsUiState(
-    val period: String = "3m", // 30d | mtd | 3m | 6m
+    val period: String = "3m", // a code of periods(all = false)
     val doctorId: Long? = null,
     val channel: String? = null, // null = all, else APP or CLINIC
     val currency: String? = null, // null = the server's default (the clinic's currency)
@@ -404,12 +400,7 @@ private fun Filters(
             open,
             0,
             tr(Res.string.financesPeriod),
-            listOf(
-                "30d" to tr(Res.string.financesPeriodLast30),
-                "mtd" to tr(Res.string.financesPeriodThisMonth),
-                "3m" to tr(Res.string.financesPeriodLast3Months),
-                "6m" to tr(Res.string.financesPeriodLast6Months),
-            ),
+            periods(all = false).map { (code, label) -> code to tr(label) },
             state.period,
             actions.period,
             it,

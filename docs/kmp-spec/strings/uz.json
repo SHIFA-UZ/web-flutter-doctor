@@ -3104,6 +3104,7 @@
   "financesRefundFull": "To'liq · {amount}",
   "financesRefundInFull": "To'liq qaytarish · {amount}",
   "financesRefundTooMuch": "Ko'pi bilan {amount} qaytarish mumkin",
+  "financesRefundOwed": "Qaytarish kerak",
   "financesRefundTo": "Qayerga qaytarish",
   "financesRefundRouteClinic": "Klinikada qaytariladi",
   "financesRefundRouteCard": "Bemor kartasiga",

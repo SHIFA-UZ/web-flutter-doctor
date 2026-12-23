@@ -159,3 +159,14 @@ internal fun HistoryErrorPreview() =
 @Preview(widthDp = 402, heightDp = 874)
 @Composable
 internal fun HistoryLoadingPreview() = PreviewTheme { Tab(HistoryUiState(zone = "Asia/Tashkent")) }
+
+// PAY-112's visit was cancelled after payment and the line still holds money: the server says a refund is owed.
+private val owed = listed.copy(rows = rows.map { if (it.number == 112L) it.copy(refundDue = true) else it })
+
+@Preview(widthDp = 402, heightDp = 874)
+@Composable
+internal fun HistoryRefundOwedPreview() = PreviewTheme { Tab(owed) }
+
+@Preview(widthDp = 1440, heightDp = 960)
+@Composable
+internal fun HistoryRefundOwedWidePreview() = PreviewTheme { Tab(owed.copy(pageSize = 12), wide = true) }

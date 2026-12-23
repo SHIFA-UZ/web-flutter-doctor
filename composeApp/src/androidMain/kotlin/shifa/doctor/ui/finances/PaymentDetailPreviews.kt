@@ -123,3 +123,10 @@ internal fun PaymentDetailWidePreview() =
             }
         }
     }
+
+@Preview(widthDp = 402, heightDp = 874)
+@Composable
+internal fun PaymentDetailRefundOwedPreview() =
+    PreviewTheme {
+        Sheet(PaymentDetailUiState("PAY-102", "Asia/Tashkent", clinicPayment.copy(refundDue = true), loading = false))
+    }

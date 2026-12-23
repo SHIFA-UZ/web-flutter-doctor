@@ -405,7 +405,8 @@ with its `Content-Type`; 404 when there is none. Never a storage link.
 
 #### 2.14.8 History and payment detail
 
-Query: `size` 12 when wide, 8 on a phone; `period` `all` (default), `mtd`, `30d`, `3m`, `6m`; `sort` `paidAt`,
+Query: `size` 12 when wide, 8 on a phone; `period` `all` (default), `mtd`, `30d`, `3m`, `6m` (the dropdown lists
+`mtd`, `30d`, `3m`, `6m`, then `all`, the Insights order plus "All time"); `sort` `paidAt`,
 `ref`, `patient`, `appointment`, `service`, `amount`, `channel`, `status`; `dir` `asc` / `desc`; `channel` and
 `status` only when chosen. Answer:
 
@@ -418,7 +419,10 @@ Query: `size` 12 when wide, 8 on a phone; `period` `all` (default), `mtd`, `30d`
 - `HistoryPayment` (not `PaymentRow`, a name taken in `data/finance`): `ref`, `number`, `channel`, `status`,
   `amountMinor`, `refundedMinor`, `collectedMinor`, `currency`, `paidAt`, `providerCode`, `providerName` (APP),
   `clinicMethod` (CLINIC), `patientId`, `patientName`, `appointmentId`, `appointmentStartAt`, `serviceTitle`,
-  `doctorId`, `doctorName` (all nullable: a deleted appointment prints "—"), `hasReceipt`.
+  `doctorId`, `doctorName` (all nullable: a deleted appointment prints "—"), `hasReceipt`, `refundDue` (optional,
+  default false: the visit has `refundRequired`, this line still holds money and is not FAILED; "Refund owed" shows under
+  the status in the wide table, beside the channel on a phone card (two badges beside the status would push the
+  reference off a 320 wide phone) and beside the status in the detail).
 - `totals` is its own shape (`PaymentTotals`), not a `CurrencyTotal`. No `last` and no `page` key here.
 - Detail (`PaymentDetail`) = every row field plus `confirmedByName`, `note`, `reference`, `receipt`
   (`{fileName, contentType, sizeBytes, uploadedAt}`, null for an app payment), `canAttachReceipt`, `refundableMinor`,
@@ -450,7 +454,7 @@ present means an older backend ignored the service. Refusals are 400 with the bo
 
 #### 2.14.11 Insights
 
-`period` `30d`, `mtd`, `3m` (the app's default), `6m`; `channel` only when chosen; `currency` only after the user picked
+`period` `mtd`, `30d`, `3m` (the app's default), `6m` (listed in this order, as in History); `channel` only when chosen; `currency` only after the user picked
 one of `otherCurrencies`. One currency per answer:
 
 ```
@@ -473,6 +477,8 @@ one of `otherCurrencies`. One currency per answer:
 - `toApprove.count` counts every doctor; `totals` follows the doctor filter. The tile prints the entry of the answer's
   currency with that entry's own `count`.
 - `weekday` 1 = Monday … 7 = Sunday, `hour` 0–23 in the clinic's zone. `deltaPercent` and `sharePercent` may be null.
+- `deltaPercent` is null when the previous window collected nothing or the change is beyond ±999 %: the Collected tile
+  then shows no change figure and no arrow (never "0 %", which reads as "same as before").
 
 ---
 

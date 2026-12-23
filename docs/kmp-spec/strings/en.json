@@ -3104,6 +3104,7 @@
   "financesRefundFull": "Full · {amount}",
   "financesRefundInFull": "Refund in full · {amount}",
   "financesRefundTooMuch": "You can refund up to {amount}",
+  "financesRefundOwed": "Refund owed",
   "financesRefundTo": "Refund to",
   "financesRefundRouteClinic": "Returned at the clinic",
   "financesRefundRouteCard": "Back to the patient's card",

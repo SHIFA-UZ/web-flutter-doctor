@@ -1484,6 +1484,7 @@
     <string name="financesRefundInFull">Refund in full · %1$s</string>
     <string name="financesRefundKept">Kept %1$s</string>
     <string name="financesRefundLeft">Can be refunded</string>
+    <string name="financesRefundOwed">Refund owed</string>
     <string name="financesRefundPart">Refund %1$s</string>
     <string name="financesRefundPayment">Refund payment</string>
     <string name="financesRefundReasonCancelled">Visit cancelled</string>

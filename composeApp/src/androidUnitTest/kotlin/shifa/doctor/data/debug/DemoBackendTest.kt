@@ -1341,6 +1341,40 @@ class DemoBackendTest {
         }
 
     @Test
+    fun `demo insights give no change figure without a previous window or beyond 999 percent`() =
+        runTest {
+            // 6m: the seeds are all inside the window, so the previous one collected nothing.
+            assertThat(finances.insights(1, "6m", null, null, null).getOrThrow().collected.deltaPercent).isNull()
+            assertThat(finances.insights(1, "30d", null, null, null).getOrThrow().collected.deltaPercent).isNotNull()
+            // The previous 30 days (PAY-107 to PAY-111) refunded down to 1 tiyin: the change is far beyond 999 %.
+            val amounts = listOf(20_000_000L, 10_000_000L, 30_000_000L, 14_999_999L)
+            listOf("PAY-108", "PAY-109", "PAY-110", "PAY-111").zip(amounts)
+                .forEach { (ref, minor) ->
+                    finances.refund(1, ref, shifa.doctor.data.model.RefundRequest(minor, "CLINIC"), newIdempotencyKey())
+                        .getOrThrow()
+                }
+            assertThat(finances.insights(1, "30d", null, null, null).getOrThrow().collected.deltaPercent).isNull()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
+    fun `a demo payment whose visit owes a refund says so on the row and the detail until nothing is left`() =
+        runTest {
+            val rows = finances.history(1, null, null, null, null, "all", "paidAt", "desc", 0, 20).getOrThrow().rows
+            assertThat(rows.filter { it.refundDue }.map { it.ref }).containsExactly("PAY-102")
+            val detail = finances.payment(1, "PAY-102").getOrThrow()
+            assertThat(detail.refundDue).isTrue()
+            finances.refund(
+                1,
+                "PAY-102",
+                shifa.doctor.data.model.RefundRequest(detail.refundableMinor, "CLINIC"),
+                newIdempotencyKey(),
+            ).getOrThrow()
+            assertThat(finances.payment(1, "PAY-102").getOrThrow().refundDue).isFalse()
+            assertThat(forwarded).isEmpty()
+        }
+
+    @Test
     fun `a demo booking with a priced service or catalogue item appears in approvals and one without does not`() =
         runTest {
             val before = finances.approvals(1, "ALL", null, null, null, 0).getOrThrow().rows.size
