@@ -213,7 +213,6 @@ import shifa.doctor.generated.resources.waitingForPatientSignature
 import shifa.doctor.ui.calendar.NoShowQuestion
 import shifa.doctor.ui.calendar.SlotPickSheet
 import shifa.doctor.ui.calendar.status
-import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.ui.documents.DocumentCard
 import shifa.doctor.ui.documents.DocumentEditSheets
 import shifa.doctor.ui.documents.DocumentUploadViewModel
@@ -226,7 +225,6 @@ import shifa.doctor.ui.documents.documentTitle
 import shifa.doctor.ui.documents.rememberUploadSources
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
-import shifa.doctor.ui.finances.SheetOutcome
 import shifa.doctor.ui.navigation.Notice
 import shifa.doctor.ui.navigation.ShellNotice
 import shifa.doctor.ui.patients.ChronicWarning
@@ -604,9 +602,7 @@ fun VisitScreen(
             visit,
             onEnd = { outcome, financeAccess ->
                 approving = null
-                if (outcome == null) unverifiedPayments += visit.id
-                viewModel.ui { it.afterConfirm(outcome, financeAccess) }
-                if (outcome !is SheetOutcome.Confirmed) viewModel.verifyPayment()
+                viewModel.paymentSheetEnded(outcome, financeAccess)
             },
             onCancel = { approving = null },
         )

@@ -23,6 +23,7 @@ import shifa.doctor.data.api.createHttpClient
 import shifa.doctor.data.appointments.AppointmentsRepository
 import shifa.doctor.data.consultation.ConsultationRepository
 import shifa.doctor.data.forms.FormsRepository
+import shifa.doctor.data.model.PaymentConfirmed
 import shifa.doctor.data.model.SignatureState
 import shifa.doctor.data.model.VisitKind
 import shifa.doctor.data.patients.PatientsRepository
@@ -44,6 +45,8 @@ import shifa.doctor.generated.resources.photoLimit
 import shifa.doctor.generated.resources.recordingAlreadyProcessing
 import shifa.doctor.generated.resources.summaryNotSaved
 import shifa.doctor.stopAll
+import shifa.doctor.ui.calendar.unverifiedPayments
+import shifa.doctor.ui.finances.SheetOutcome
 
 class VisitViewModelTest {
     // Written from the mock engine's threads while the test reads it.
@@ -66,6 +69,14 @@ class VisitViewModelTest {
     private var payStatus = HttpStatusCode.OK
     private var planDetailFails = false
 
+    // FU-D1: reads of the visit held until [visitGate] opens (when set), counted, and failing from read [failVisitReadsFrom].
+    private var visitGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    private val visitReads = java.util.concurrent.atomic.AtomicInteger()
+    private val visitServed = java.util.concurrent.atomic.AtomicInteger()
+    private var failVisitReadsFrom = Int.MAX_VALUE
+    private val payable =
+        """{"id":7,"patientId":14,"patientName":"Jasur Aliyev","startAt":"2026-11-04T05:00:00Z","endAt":"2026-11-04T05:30:00Z","location":"Shifa Dev Clinic","status":"IN_PROGRESS","paymentStatus":"PAY_IN_CLINIC","paymentAmountMinor":15000000,"paymentCurrency":"UZS","clinicId":2,"canConfirmPayment":true}"""
+
     // BE-10: the no-show answer and what was sent.
     private var noShowStatus = HttpStatusCode.OK
     private val noShowBodies = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -83,6 +94,16 @@ class VisitViewModelTest {
 
             fun ok(text: String) = respond(text, HttpStatusCode.OK, json)
             when {
+                path == "appointments/7" && visitGate != null -> {
+                    val n = visitReads.incrementAndGet()
+                    visitGate?.await()
+                    visitServed.incrementAndGet()
+                    if (n >= failVisitReadsFrom) {
+                        respond("""{"status":503,"code":"UNAVAILABLE"}""", HttpStatusCode.ServiceUnavailable, json)
+                    } else {
+                        ok(visit)
+                    }
+                }
                 path == "appointments/7" && visitStatus != HttpStatusCode.OK ->
                     respond("""{"status":404,"code":"NOT_FOUND"}""", visitStatus, json)
                 path == "appointments/7" -> ok(visit)
@@ -163,6 +184,7 @@ class VisitViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
     @After fun tearDown() {
+        unverifiedPayments -= 7L
         created.stopAll()
         Dispatchers.resetMain()
     }
@@ -881,5 +903,59 @@ class VisitViewModelTest {
         classToTest.foreground(false)
         classToTest.foreground(true)
         assertThat(tracker.events.count { it == VisitEvents.VisitPatientSigned }).isEqualTo(1)
+    }
+
+    // --- FU-D1: the payment lock and stale reads on the visit screen ---
+
+    @Test
+    fun `opening reads the visit afresh and lifts a payment lock the appointment panel left`() {
+        unverifiedPayments += 7L
+        val classToTest = opened()
+        assertThat(classToTest.state.value.visit).isNotNull()
+        assertThat(classToTest.state.value.paymentUnverified).isFalse()
+        assertThat(7L in unverifiedPayments).isFalse()
+    }
+
+    @Test
+    fun `a poll read sent before a confirm does not bring Approve payment back`() {
+        visit = payable.dropLast(1) + ""","signatureRequested":true}"""
+        val classToTest = opened()
+        visitGate = kotlinx.coroutines.CompletableDeferred()
+        // The signature poll's read goes out and waits; meanwhile the payment is confirmed here.
+        classToTest.foreground(true)
+        settle { visitReads.get() == 1 }
+        classToTest.paymentSheetEnded(SheetOutcome.Confirmed(PaymentConfirmed("PAY-40")), true)
+        // The old answer (still payable) arrives, with a note that shows it was taken.
+        visit = visit.dropLast(1) + ""","notes":"polled"}"""
+        visitGate!!.complete(Unit)
+        settle { classToTest.state.value.visit?.notes == "polled" }
+        val v = classToTest.state.value.visit
+        assertThat(v?.notes).isEqualTo("polled")
+        assertThat(v?.canConfirmPayment).isFalse()
+        assertThat(bookedPaidRef(v)).isEqualTo("PAY-40")
+        assertThat(visitConfirmTarget(v, null)).isNull()
+    }
+
+    @Test
+    fun `one payment check at a time, and an older answer does not lift a newer lock`() {
+        visit = payable
+        val classToTest = opened()
+        visitGate = kotlinx.coroutines.CompletableDeferred()
+        // Retry tapped twice: one read.
+        classToTest.verifyPayment()
+        classToTest.verifyPayment()
+        settle { visitReads.get() == 1 }
+        Thread.sleep(50)
+        assertThat(visitReads.get()).isEqualTo(1)
+        // A confirm ends unknown while that read is out: the new check fails, and the old answer can't unlock.
+        failVisitReadsFrom = 2
+        classToTest.paymentSheetEnded(null, true)
+        settle { visitReads.get() == 2 }
+        visitGate!!.complete(Unit)
+        settle { visitServed.get() >= 1 }
+        Thread.sleep(200)
+        assertThat(classToTest.state.value.paymentUnverified).isTrue()
+        assertThat(7L in unverifiedPayments).isTrue()
+        assertThat(visitConfirmTarget(classToTest.state.value.visit, null)).isNull()
     }
 }
