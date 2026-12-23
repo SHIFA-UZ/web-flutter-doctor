@@ -29,6 +29,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,6 +98,7 @@ import shifa.doctor.generated.resources.cancelReasonDoctorUnavailable
 import shifa.doctor.generated.resources.cancelReasonOtherHint
 import shifa.doctor.generated.resources.cancelReasonPatientRequest
 import shifa.doctor.generated.resources.cancelReasonRescheduled
+import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.continueAppointment
 import shifa.doctor.generated.resources.couldNotLoadThisDay
 import shifa.doctor.generated.resources.currentSlot
@@ -252,6 +254,10 @@ data class PanelUiState(
     val paymentUnverified: Boolean = false,
     // "Add receipt" is uploading.
     val receiptBusy: Boolean = false,
+    // A payment check (Retry) runs: its link is off until it answers.
+    val verifying: Boolean = false,
+    // The visit's own read (a row without the server's payment facts) failed: no payment action, this and Retry.
+    val paymentReadError: CodeBanner? = null,
 ) {
     val current: Int get() = (appointment.end - appointment.start).inWholeMinutes.toInt()
 
@@ -321,6 +327,7 @@ class AppointmentPanelViewModel(
         )
     private val onBehalf = doctorId != null
     val state: StateFlow<PanelUiState> = _state.asStateFlow()
+    private var verifying: Job? = null
 
     // The appointment's practice date now (a move changes it).
     private val date: LocalDate get() = _state.value.let { it.clock.local(it.appointment.start).date }
@@ -354,10 +361,32 @@ class AppointmentPanelViewModel(
         }
     }
 
+    // Fails closed: without the facts no payment action shows, but the failure says so, with Retry.
     private suspend fun readPayment() {
         val asked = _state.value.appointment
-        val visit = appointments.detail(asked.appointmentId).getOrNull() ?: return
-        _state.update { it.withVisitPayment(asked, visit) }
+        appointments.detail(asked.appointmentId).fold(
+            { visit -> _state.update { it.withVisitPayment(asked, visit).copy(paymentReadError = null) } },
+            { e ->
+                // A fresh calendar row that came meanwhile has the facts: no error then.
+                if (inCache()) return@fold
+                val error = CodeBanner(e.toUserMessage(Res.string.clinicFinanceLoadFailed), requestId = e.requestId)
+                _state.update { it.copy(paymentReadError = error) }
+            },
+        )
+    }
+
+    /** Retry of a failed [readPayment]; one at a time. */
+    fun retryPaymentRead() = checkOnce { readPayment() }
+
+    // One payment check at a time: Retry tapped again while one runs does nothing (its link is off).
+    private fun checkOnce(check: suspend () -> Unit) {
+        if (verifying?.isActive == true) return
+        _state.update { it.copy(verifying = true) }
+        verifying =
+            viewModelScope.launch {
+                check()
+                _state.update { it.copy(verifying = false) }
+            }
     }
 
     private fun onCache(cache: CalendarCache) =
@@ -382,6 +411,8 @@ class AppointmentPanelViewModel(
                 appointment = next,
                 day = day,
                 days = cache.days,
+                // The server's row has the payment facts a failed visit read lacked.
+                paymentReadError = if (live != null) null else s.paymentReadError,
                 minutes = if (s.busy || length == s.current) s.minutes else length,
                 askCancel = s.askCancel && next.changeable(s.now),
             )
@@ -648,6 +679,7 @@ class AppointmentPanelViewModel(
         _state.update { it.copy(confirming = null, paymentUnverified = it.paymentUnverified || unknownOutcome) }
         if (!unknownOutcome) return
         unverifiedPayments += _state.value.appointment.appointmentId
+        verifying?.cancel() // a check that started before this outcome proves nothing about it
         verifyPayment()
     }
 
@@ -673,17 +705,21 @@ class AppointmentPanelViewModel(
      * Reads the visit's day afresh; the payment actions come back only when that read succeeded (section 5, rule 14).
      * The confirm sheet dropped the cached day before it closed, so the day is in the cache only from a fresh read.
      */
-    fun verifyPayment() {
-        viewModelScope.launch {
+    fun verifyPayment() =
+        checkOnce {
             reread().join()
             val id = _state.value.appointment.appointmentId
             // Verified only when the fresh day holds this visit (an empty or partly unreadable day proves nothing).
             val day = calendar.state.value.days[_state.value.key(date)].orEmpty()
             val unverified = day.none { it is CalendarEntry.Appointment && it.appointmentId == id }
             if (!unverified) unverifiedPayments -= id
-            _state.update { it.copy(paymentUnverified = unverified) }
+            // Still locked: the read failed, and the screen says so (else Retry looked as if it did nothing); a later
+            // success takes that text away again.
+            _state.update {
+                val banner = if (unverified) CHECK_FAILED else it.banner.takeUnless { b -> b == CHECK_FAILED }
+                it.copy(paymentUnverified = unverified, banner = banner)
+            }
         }
-    }
 
     /** "To payment": Finances opens on the row's clinic, on this payment. */
     fun toPayment() {
@@ -730,6 +766,7 @@ class AppointmentPanelViewModel(
     private fun patient(s: PanelUiState) = s.appointment.patientName.orEmpty()
 
     private companion object {
+        val CHECK_FAILED = CodeBanner(Res.string.clinicFinanceLoadFailed)
         const val SOURCE = "appointment"
         val TICK = 30.seconds
         const val NO_SHOW = "NO_SHOW"
@@ -873,6 +910,7 @@ fun AppointmentPanelScreen(
             toPayment = viewModel::toPayment,
             addReceipt = pickReceipt,
             verifyPayment = viewModel::verifyPayment,
+            retryPaymentRead = viewModel::retryPaymentRead,
         ),
     )
     // The row's clinic holds the payment; the sheets are opened only when it is known (canConfirm).
@@ -945,6 +983,7 @@ class PanelActions(
     val toPayment: () -> Unit = {},
     val addReceipt: () -> Unit = {},
     val verifyPayment: () -> Unit = {},
+    val retryPaymentRead: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -957,10 +996,23 @@ fun AppointmentPanel(
     val clock = state.clock
     val start = clock.local(a.start)
     val end = clock.local(a.end)
+    // A result (paid, already paid, a receipt that didn't upload, a lost answer, a failed check) sits at the top while
+    // the payment buttons are near the end: back to it, as the clinic workspace does.
+    val scroll = rememberScrollState()
+    val result =
+        state.banner != null || state.receiptWarning || state.alreadyPaid || state.paymentUnverified ||
+            state.paymentReadError != null
+    LaunchedEffect(
+        state.banner,
+        state.receiptWarning,
+        state.alreadyPaid,
+        state.paymentUnverified,
+        state.paymentReadError,
+    ) { if (result) scroll.animateScrollTo(0) }
     Column(Modifier.fillMaxSize().background(ShifaColors.Bg.Canvas)) {
         ShifaSubHeader(tr(Res.string.appointmentDetails), Modifier.statusBarsPadding(), onBack = actions.back)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(ShifaSpacing.Inset.Md),
+            Modifier.weight(1f).verticalScroll(scroll).padding(ShifaSpacing.Inset.Md),
             verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
         ) {
             codeBanner(state.banner) { actions.ui { it.copy(banner = null) } }?.invoke()
@@ -1106,7 +1158,13 @@ private fun PaymentWarnings(
                 Res.drawable.ic_alert_circle_16,
                 ShifaBannerType.Warning,
             )
-            ShifaLink(tr(Res.string.retry), actions.verifyPayment)
+            ShifaLink(tr(Res.string.retry), actions.verifyPayment, enabled = !state.verifying)
+        }
+    }
+    state.paymentReadError?.let { e ->
+        Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
+            codeBanner(e)?.invoke()
+            ShifaLink(tr(Res.string.retry), actions.retryPaymentRead, enabled = !state.verifying)
         }
     }
     if (state.alreadyPaid) {

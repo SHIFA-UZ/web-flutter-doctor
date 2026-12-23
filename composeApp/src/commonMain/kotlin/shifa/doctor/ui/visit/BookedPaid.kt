@@ -135,7 +135,7 @@ internal fun ApprovePaymentButton(
                 Res.drawable.ic_alert_circle_16,
                 ShifaBannerType.Warning,
             )
-            ShifaLink(tr(Res.string.retry), actions.verifyPayment)
+            ShifaLink(tr(Res.string.retry), actions.verifyPayment, enabled = !state.verifyingPayment)
         }
     } else if (visitConfirmTarget(state.visit, zone = null) != null) {
         ShifaSecondaryButton(tr(Res.string.financesApprovePayment), actions.approvePayment, Modifier.fillMaxWidth())

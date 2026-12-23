@@ -21,6 +21,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,8 +42,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,6 +77,7 @@ fun ShifaPrimaryButton(
     destructive: Boolean = false,
     loading: Boolean = false,
     size: ShifaButtonSize = ShifaButtonSize.Regular,
+    maxLines: Int = 1, // a narrow table cell: the label wraps instead of being cut
 ) {
     val bg =
         when {
@@ -85,6 +92,7 @@ fun ShifaPrimaryButton(
         color = content,
         loading = loading,
         size = size,
+        maxLines = maxLines,
         modifier =
             modifier
                 .clip(ShifaRadius.ControlMd)
@@ -425,6 +433,7 @@ private fun ButtonContent(
     size: ShifaButtonSize,
     modifier: Modifier,
     tertiary: Boolean = false,
+    maxLines: Int = 1,
 ) {
     val compact = size == ShifaButtonSize.Compact
     val padding =
@@ -454,6 +463,37 @@ private fun ButtonContent(
             icon?.let { Icon(painterResource(it), contentDescription = null, tint = color) }
         }
         val style = if (compact) ShifaTextStyles.buttonCompact() else MaterialTheme.typography.labelLarge
-        Text(text, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // More lines break only between words: when a word is wider than the button ("Отметить" in a narrow cell), the
+        // label is one line cut at its end instead, at that width and below.
+        var oneLineUpTo by remember(text) { mutableStateOf<Int?>(null) }
+        Text(
+            text,
+            style = style,
+            color = color,
+            // Two lines centre under each other; one line keeps the text as it always was.
+            textAlign = if (maxLines > 1) TextAlign.Center else TextAlign.Unspecified,
+            maxLines = if (oneLineUpTo != null) 1 else maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { r ->
+                if (maxLines > 1) {
+                    val width = r.layoutInput.constraints.maxWidth
+                    val cut = oneLineUpTo
+                    if (cut != null && width > cut) {
+                        oneLineUpTo = null // wider now: try the lines again
+                    } else if (cut == null && (0 until r.lineCount - 1).any { r.breaksInWord(it, text) }) {
+                        oneLineUpTo = width
+                    }
+                }
+            },
+        )
     }
+}
+
+// Line [line] of this layout ends inside a word of [text] (the line breaker split a word too wide for the line).
+private fun TextLayoutResult.breaksInWord(
+    line: Int,
+    text: String,
+): Boolean {
+    val end = getLineEnd(line)
+    return end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()
 }

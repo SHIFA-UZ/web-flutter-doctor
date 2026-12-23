@@ -29,6 +29,11 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +80,14 @@ fun ShifaSheetHost(
 ) {
     // The sheet state keeps its first lambda: read the caller's latest check (busy / changed now, not at first show).
     val confirm by rememberUpdatedState(confirmHide)
+    // Esc asks to hide from anywhere in the sheet. The platform's own Esc (Back) never comes while a text field has the
+    // focus on the web (the field's keys go to the page, not to Back), so a form could not be left by keyboard.
+    val escape =
+        Modifier.onPreviewKeyEvent { e ->
+            if (e.key != Key.Escape) return@onPreviewKeyEvent false
+            if (e.type == KeyEventType.KeyDown && confirm()) onDismiss()
+            true
+        }
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     if (windowWidth < ShifaBreakpoint.Compact) {
         ModalBottomSheet(
@@ -84,6 +97,7 @@ fun ShifaSheetHost(
                 rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
                     it != SheetValue.Hidden || confirm()
                 }),
+            modifier = escape,
             shape = RectangleShape,
             containerColor = Color.Transparent,
             dragHandle = null,
@@ -91,7 +105,7 @@ fun ShifaSheetHost(
     } else {
         Dialog({ if (confirm()) onDismiss() }, DialogProperties(usePlatformDefaultWidth = false)) {
             CompositionLocalProvider(LocalSheetDocked provides false) {
-                Box(Modifier.padding(ShifaSpacing.Inset.Lg).widthIn(max = ShifaDimens.Layout.DialogMax)) { content() }
+                Box(escape.padding(ShifaSpacing.Inset.Lg).widthIn(max = ShifaDimens.Layout.DialogMax)) { content() }
             }
         }
     }

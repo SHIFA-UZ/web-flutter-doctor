@@ -581,10 +581,6 @@ private fun Header(
     }
 }
 
-/** "4 November 2026", the month in the app's language. */
-@Composable
-internal fun longDate(date: LocalDate) = "${date.dayOfMonth} ${monthTitle(date)}"
-
 @Composable
 private fun MismatchBanner(
     clock: PracticeClock,

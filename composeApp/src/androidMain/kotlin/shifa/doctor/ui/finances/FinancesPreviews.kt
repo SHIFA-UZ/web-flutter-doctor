@@ -28,13 +28,21 @@ internal fun FinancesLoadingPreview() = PreviewTheme { Page(FinancesUiState()) }
 @Preview(widthDp = 402, heightDp = 874)
 @Composable
 internal fun FinancesTabsPreview() =
-    PreviewTheme { Page(FinancesUiState(known = true, clinic = clinic, approvalsCount = 4)) }
+    PreviewTheme { Page(FinancesUiState(known = true, clinic = clinic, approvalsCount = 4, tabReady = true)) }
 
 @Preview(widthDp = 1440, heightDp = 960)
 @Composable
 internal fun FinancesTabsWidePreview() =
     PreviewTheme {
         CompositionLocalProvider(LocalWideLayout provides true) {
-            Page(FinancesUiState(known = true, clinic = clinic, tab = FinancesTab.History, approvalsCount = 4))
+            Page(
+                FinancesUiState(
+                    known = true,
+                    clinic = clinic,
+                    tab = FinancesTab.History,
+                    approvalsCount = 4,
+                    tabReady = true,
+                ),
+            )
         }
     }

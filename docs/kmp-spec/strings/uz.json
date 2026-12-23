@@ -3148,5 +3148,19 @@
   "financesReceiptNotUploadedAppointment": "To'lov tasdiqlandi, lekin chek yuklanmadi. Qayta urinish uchun pastdagi «Chek qo'shish» tugmasini bosing.",
   "financesPaymentUnverified": "Bu qabul to'lovini tekshirib bo'lmadi. Saqlanganini ko'rish uchun qayta urinib ko'ring.",
   "financesKpiRefundNote": "Qaytarilgan summalar dastlabki to'lov davrida hisobga olinadi, shuning uchun oldingi davrlar ko'rsatkichlari o'zgarishi mumkin.",
-  "bookingServiceNotSaved": "Qabul band qilindi, lekin xizmat saqlanmadi. U bo'yicha to'lov kutilmaydi."
+  "bookingServiceNotSaved": "Qabul band qilindi, lekin xizmat saqlanmadi. U bo'yicha to'lov kutilmaydi.",
+  "monthOfJanuary": "Yanvar",
+  "monthOfFebruary": "Fevral",
+  "monthOfMarch": "Mart",
+  "monthOfApril": "Aprel",
+  "monthOfMay": "May",
+  "monthOfJune": "Iyun",
+  "monthOfJuly": "Iyul",
+  "monthOfAugust": "Avgust",
+  "monthOfSeptember": "Sentabr",
+  "monthOfOctober": "Oktabr",
+  "monthOfNovember": "Noyabr",
+  "monthOfDecember": "Dekabr",
+  "financesAmountTooLarge": "Summa juda katta",
+  "financesAmountWholeSums": "Summani butun so'mda, tiyinsiz kiriting"
 }

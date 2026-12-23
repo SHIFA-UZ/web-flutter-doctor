@@ -282,6 +282,24 @@ class ApprovalsViewModelTest {
     }
 
     @Test
+    fun `a failed load more keeps its button as the retry, and the retry reads that page`() {
+        last = false
+        val classToTest = vm()
+        status = HttpStatusCode.InternalServerError
+        classToTest.more()
+        classToTest.idle()
+        assertThat(classToTest.state.value.moreFailed).isTrue()
+        assertThat(classToTest.state.value.rows).hasSize(3)
+        status = HttpStatusCode.OK
+        classToTest.more() // the same page again
+        classToTest.idle()
+        assertThat(queries.last()).isEqualTo("filter=ALL&page=1&size=50")
+        assertThat(classToTest.state.value.rows).hasSize(4)
+        assertThat(classToTest.state.value.moreFailed).isFalse()
+        assertThat(classToTest.state.value.error).isNull()
+    }
+
+    @Test
     fun `a visit confirmed elsewhere reloads the list`() {
         val classToTest = vm()
         repo.touch()

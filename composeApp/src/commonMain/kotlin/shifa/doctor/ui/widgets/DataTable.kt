@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -136,6 +138,7 @@ fun <T> DataTable(
     sort: TableSort? = null,
     onSort: ((String) -> Unit)? = null,
     selected: (T) -> Boolean = { false },
+    dimmed: (T) -> Boolean = { false }, // a row being opened: like a disabled control until it opens
     cell: @Composable (row: T, column: Int) -> Unit,
 ) = Column(modifier.fillMaxWidth().background(ShifaColors.Bg.Surface, ShifaRadius.ControlLg).padding(ShifaSize.S8)) {
     Row(
@@ -148,11 +151,14 @@ fun <T> DataTable(
         columns.forEach {
             val key = it.sortKey
             if (key == null || onSort == null) {
+                // A header never breaks inside a word: one line, cut at its end when the column is too narrow.
                 Text(
                     it.title,
                     Modifier.weight(it.weight),
                     style = ShifaTextStyles.tableHead(),
                     color = ShifaColors.Text.Secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             } else {
                 Row(
@@ -166,7 +172,14 @@ fun <T> DataTable(
                     horizontalArrangement = Arrangement.spacedBy(ShifaSize.S4),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(it.title, style = ShifaTextStyles.tableHead(), color = ShifaColors.Text.Secondary)
+                    Text(
+                        it.title,
+                        Modifier.weight(1f, fill = false),
+                        style = ShifaTextStyles.tableHead(),
+                        color = ShifaColors.Text.Secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (sort?.key == key) {
                         Icon(
                             painterResource(
@@ -187,6 +200,7 @@ fun <T> DataTable(
         Row(
             Modifier
                 .fillMaxWidth()
+                .then(if (dimmed(row)) Modifier.alpha(DISABLED_ALPHA) else Modifier)
                 .background(
                     when {
                         selected(row) -> ShifaColors.Bg.Selected

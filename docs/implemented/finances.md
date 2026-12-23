@@ -265,6 +265,45 @@ only as `amount_bucket`. Screens `finances`, `finances_insights`, `finances_appr
   (`financesToApproveOther`); the heat map draws every hour from the first to the last.
 - The panel's "Refund owed" sits beside the payment chip. A disabled input with a value keeps its label (kit,
   `ShifaInputField`), so the locked confirm sheet still says what the amount is.
+- Batch 3 (FIN-D3, interaction and web run):
+  - **Results in view.** The confirm and refund sheets bring their banner (outcome unknown, failed, saved) and the
+    confirm sheet its first field error into view. Approvals scrolls to the top when a result banner or a read error
+    appears; the payment detail and the appointment panel scroll back to theirs (as `SectionBanner`).
+  - **Feedback.** A confirm with a receipt says "Payment confirmed for {patient}" while the upload runs (the lock and
+    the order stay). The row whose visit is being looked up is dimmed (Approvals, History; `FinancesUiState.opening`
+    is its id). The page keeps its skeleton until the first count answered (`tabReady`), so it never opens on
+    Approvals and jumps to Insights. Retry after a lost answer (panel, visit) runs once at a time, its link is off
+    meanwhile, and a failed check says so. A panel whose visit read failed (a plan's visit) says so with Retry, and
+    still shows no payment action.
+  - **Approvals.** Rows and groups are keyed. A failed "Load more" shows its error at the end and keeps the button as
+    its retry. Row dates use the confirm sheet's form (23.12.2026); a later day's group header keeps the long date.
+  - **Lists.** History's next page starts at the top; a re-tap of the Finances tab scrolls Approvals, History and
+    Insights to the top (`rememberRootListState` / `rememberRootScrollState`). History's phone cards use `pressable`.
+  - **Wide tables.** Approvals: the action column is wider and "Mark as paid" may take two lines (kit:
+    `ShifaPrimaryButton(maxLines)`, default 1); service names wrap. History: the status column fits "Оплата
+    подтверждена"; service and the channel's second line wrap. Goldens `Approvals_listWideRu`, `History_listWideRu`.
+  - **Amounts.** Both amount fields refuse more than the backend's cap (10^15 minor units, `AMOUNT_CAP_MINOR`) with
+    `financesAmountTooLarge`, and a UZS fraction with `financesAmountWholeSums`; 0 no longer asks for a note too.
+    `Money.compact` gained the trillion step ("10T").
+  - **Refund step.** The system Back, the browser's Back, Esc and a scrim tap are the step's own Back (which keeps the
+    lock after a lost answer). The hand-over warning and the field's error line keep their space, so the sheet does not
+    change height while the amount is typed.
+  - **Keyboard (web).** Tab leaves a multi-line field (kit `ShifaInputField`, every multi-line field of the app); Esc
+    closes a sheet from inside any of its fields (kit `ShifaSheetHost`: a text field's keys never reach the platform's
+    Back on the web). Keys pressed while the page's body has the focus (after a field's hidden input went) go back to
+    the app (`main.kt` `keepKeysInApp`): Tab, Enter, Space, Esc and the arrows. Not checked in a browser.
+  - **Kit.** `ShifaDialogSheet`'s Cancel is off while its confirm sends. The Reference helper wraps on a phone.
+    `longDate` puts the month after the day in the genitive in Russian ("20 декабря 2026", every screen).
+  - FIN-D4: an amount and a table header stay on one line (kit `DataTable` headers: one line, cut at the end); the
+    price columns are sized for "300 000 UZS" at 840 (goldens `Approvals_listMidRu`, `History_listMid`); the
+    two-line button breaks only between words, else it is one line cut at its end. `DataTable(dimmed)` dims the row
+    being opened. While a visit is looked up, no confirm, not-collected or payment sheet opens (the panel opening over
+    the page would drop it mid-send).
+  - Left for the owner: the pull-to-refresh indicator stuck after a mouse-wheel scroll is Material 3's (it settles
+    only on a fling, which a wheel never sends) and every list of the app has it; the wide calendar grid shows no
+    payment state for any visit, so no "Refund owed" there either; the tab badge (visits up to today) and the "All"
+    chip (upcoming too) are two counts by the contract. The wide tables fit Russian at 1440; at 768–1100 (rail,
+    sidebar) the one-line status badge and the two-line button can still be cut.
 
 ## Tests
 

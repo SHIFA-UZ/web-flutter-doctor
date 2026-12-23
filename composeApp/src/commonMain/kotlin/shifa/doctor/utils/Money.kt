@@ -57,7 +57,8 @@ object Money {
 
     /**
      * A short amount for KPI tiles and chart axes, without the currency code: whole units below 1 000, then `150K`,
-     * `1.2M`, `1.2B` (one decimal, dropped when it is 0). The letters are the same in every locale (the design's).
+     * `1.2M`, `1.2B`, `1.2T` (one decimal, dropped when it is 0). The letters are the same in every locale (the
+     * design's).
      * One rule for every currency; the minor part is dropped.
      */
     fun compact(minor: Long): String {
@@ -68,7 +69,7 @@ object Money {
         // Tenths of the largest unit the amount reaches, rounded; a rounding up to 1 000 takes the next unit
         // (999 950 is "1M", not "1000K").
         fun tenths(unit: Long) = (units * 10 + unit / 2) / unit
-        val steps = listOf(1_000L to "K", 1_000_000L to "M", 1_000_000_000L to "B")
+        val steps = listOf(1_000L to "K", 1_000_000L to "M", 1_000_000_000L to "B", 1_000_000_000_000L to "T")
         val (unit, letter) = steps.last { (u, _) -> units >= u || tenths(u) >= 10 && tenths(u / 1_000) >= 10_000 }
         val n = tenths(unit)
         val text = if (n % 10 == 0L) "${n / 10}" else "${n / 10}.${n % 10}"

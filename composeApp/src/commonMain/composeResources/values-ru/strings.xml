@@ -1374,6 +1374,8 @@
     <string name="financesAlreadyConfirmedRef">Этот приём уже отмечен как оплаченный (%1$s).</string>
     <string name="financesAmountError">Введите сумму, которую заплатил пациент</string>
     <string name="financesAmountPaid">Оплаченная сумма, %1$s</string>
+    <string name="financesAmountTooLarge">Слишком большая сумма</string>
+    <string name="financesAmountWholeSums">Введите целую сумму в сумах, без тийинов</string>
     <string name="financesApprovalsEmptyBody">Нет оплат в клинике, ожидающих подтверждения.</string>
     <string name="financesApprovalsEmptyTitle">Всё подтверждено</string>
     <string name="financesApprovalsFocus">Показана оплата на подтверждение для %1$s, открытая из приёма.</string>
@@ -1938,6 +1940,18 @@
     <string name="monthNovember">Ноябрь</string>
     <string name="monthOct">окт.</string>
     <string name="monthOctober">Октябрь</string>
+    <string name="monthOfApril">апреля</string>
+    <string name="monthOfAugust">августа</string>
+    <string name="monthOfDecember">декабря</string>
+    <string name="monthOfFebruary">февраля</string>
+    <string name="monthOfJanuary">января</string>
+    <string name="monthOfJuly">июля</string>
+    <string name="monthOfJune">июня</string>
+    <string name="monthOfMarch">марта</string>
+    <string name="monthOfMay">мая</string>
+    <string name="monthOfNovember">ноября</string>
+    <string name="monthOfOctober">октября</string>
+    <string name="monthOfSeptember">сентября</string>
     <string name="monthSep">сент.</string>
     <string name="monthSeptember">Сентябрь</string>
     <string name="more">Ещё</string>

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -123,6 +122,7 @@ import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaSkeleton
 import shifa.doctor.ui.widgets.heatAlpha
+import shifa.doctor.ui.widgets.rememberRootScrollState
 import shifa.doctor.utils.Money
 import shifa.doctor.utils.displayDate
 import shifa.doctor.utils.displayDayMonth
@@ -359,7 +359,8 @@ internal fun InsightsScreenContent(
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                // A tab re-tap goes back to the top, as every root tab does.
+                .verticalScroll(rememberRootScrollState())
                 .padding(bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120),
             verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
         ) {

@@ -1,14 +1,11 @@
 package shifa.doctor.ui.finances
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -17,12 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
@@ -90,7 +88,6 @@ import shifa.doctor.generated.resources.retry
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
 import shifa.doctor.ui.theme.ShifaColors
-import shifa.doctor.ui.theme.ShifaRadius
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
@@ -98,6 +95,7 @@ import shifa.doctor.ui.widgets.DataTable
 import shifa.doctor.ui.widgets.DataTableSkeleton
 import shifa.doctor.ui.widgets.EmptyState
 import shifa.doctor.ui.widgets.LocalWideLayout
+import shifa.doctor.ui.widgets.PressVariant
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPager
@@ -106,6 +104,8 @@ import shifa.doctor.ui.widgets.ShifaTag
 import shifa.doctor.ui.widgets.StatusBadge
 import shifa.doctor.ui.widgets.TableColumn
 import shifa.doctor.ui.widgets.TableSort
+import shifa.doctor.ui.widgets.pressable
+import shifa.doctor.ui.widgets.rememberRootScrollState
 import shifa.doctor.utils.PracticeClock
 import shifa.doctor.utils.displayDate
 import shifa.doctor.utils.displayTime
@@ -388,6 +388,7 @@ internal fun HistoryTab(
     clinic: MyClinic,
     focusRef: String?,
     host: FinancesHost,
+    opening: Long?, // the visit the page is looking up to open
 ) {
     // One view model per clinic: coming back to the tab keeps the page; a new link refocuses it.
     val vm = viewModel(key = "finances-history-${clinic.clinicId}") { HistoryViewModel(clinic, focusRef) }
@@ -412,8 +413,10 @@ internal fun HistoryTab(
             page = vm::page,
             clearFilters = vm::clearFilters,
             showAll = vm::showAll,
-            open = vm::open,
+            // No payment (and its refund step) opens while a visit is looked up: the panel would drop it mid-send.
+            open = { if (opening == null) vm.open(it) },
         ),
+        opening,
     )
     state.openRef?.let { ref ->
         PaymentDetailSheet(
@@ -450,13 +453,24 @@ class HistoryActions(
 internal fun HistoryScreenContent(
     state: HistoryUiState,
     actions: HistoryActions,
+    opening: Long? = null,
 ) {
     val wide = LocalWideLayout.current
+    // A new page starts at the top, as Patients' (its pager is at the end); a tab re-tap goes up too. Coming back to
+    // the same page keeps its place.
+    val scroll = rememberRootScrollState()
+    var page by rememberSaveable { mutableIntStateOf(state.shownPage) }
+    LaunchedEffect(state.shownPage) {
+        if (state.shownPage != page) {
+            page = state.shownPage
+            scroll.scrollTo(0)
+        }
+    }
     PullToRefreshBox(state.loading && state.rows != null, actions.load, Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120),
             verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
         ) {
@@ -473,7 +487,7 @@ internal fun HistoryScreenContent(
                     ShifaLink(tr(Res.string.retry), actions.load)
                 }
             }
-            Body(state, actions, wide)
+            Body(state, actions, wide, opening)
         }
     }
 }
@@ -483,6 +497,7 @@ private fun Body(
     state: HistoryUiState,
     actions: HistoryActions,
     wide: Boolean,
+    opening: Long?,
 ) {
     val rows = state.rows
     val error = state.error
@@ -505,10 +520,10 @@ private fun Body(
             )
         else -> {
             if (wide) {
-                Table(state, rows, actions)
+                Table(state, rows, actions, opening)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S8)) {
-                    rows.forEach { Card(it, state) { actions.open(it.ref) } }
+                    rows.forEach { Card(it, state, opening) { actions.open(it.ref) } }
                 }
             }
             Footer(state, rows, actions, wide)
@@ -611,6 +626,7 @@ private fun Table(
     state: HistoryUiState,
     rows: List<HistoryPayment>,
     actions: HistoryActions,
+    opening: Long?,
 ) {
     val columns =
         listOf(
@@ -631,6 +647,7 @@ private fun Table(
         sort = state.sort,
         onSort = actions.sort,
         selected = { it.ref == state.focusRef },
+        dimmed = { opening != null && it.appointmentId == opening },
     ) { row, column ->
         when (column) {
             0 -> cellText(payRef(row.ref), bold = true)
@@ -640,13 +657,15 @@ private fun Table(
                     small(historyCellText(row.doctorName))
                 }
             2 -> cellText(historyCellText(historyTimeText(row.appointmentStartAt, state.zone)))
-            3 -> cellText(historyCellText(row.serviceTitle))
-            // An amount wraps and is never cut (a narrow table at 768).
+            3 -> cellText(historyCellText(row.serviceTitle), wrap = true)
+            // One line: an amount never breaks inside itself (its column is sized for it).
             4 ->
                 Text(
                     moneyText(row.amountMinor, row.currency),
                     style = ShifaTextStyles.tableCell(),
                     color = if (row.status == "REFUNDED") ShifaColors.Text.Secondary else ShifaColors.Text.Primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             5 ->
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
@@ -657,6 +676,7 @@ private fun Table(
                             methodLabel(row),
                             historyCellText(historyDateText(row.paidAt, state.zone)),
                         ),
+                        wrap = true,
                     )
                 }
             else ->
@@ -673,14 +693,18 @@ private fun Table(
 private fun Card(
     row: HistoryPayment,
     state: HistoryUiState,
+    opening: Long?,
     onClick: () -> Unit,
 ) = Column(
     Modifier
         .fillMaxWidth()
-        .clip(ShifaRadius.ControlMd)
-        .background(if (row.ref == state.focusRef) ShifaColors.Bg.Selected else ShifaColors.Bg.Surface)
-        .clickable(role = Role.Button, onClick = onClick)
-        .padding(ShifaSpacing.Inset.Sm),
+        // The app's tappable card: hand cursor, the selected ring, dimmed while its visit is looked up.
+        .pressable(
+            onClick,
+            PressVariant.Card,
+            selected = row.ref == state.focusRef,
+            enabled = opening == null || row.appointmentId != opening,
+        ).padding(ShifaSpacing.Inset.Sm),
     verticalArrangement = Arrangement.spacedBy(ShifaSize.S6),
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -745,10 +769,12 @@ private fun Footer(
     )
 }
 
+// The status badge can't wrap: its column fits "Оплата подтверждена" at 1440; the price stays on one line; the
+// service and channel lines wrap.
 private const val ID_WEIGHT = 0.9f
-private const val PERSON_WEIGHT = 1.6f
+private const val PERSON_WEIGHT = 1.3f
 private const val WHEN_WEIGHT = 1.2f
-private const val SERVICE_WEIGHT = 1.3f
-private const val PRICE_WEIGHT = 1.1f
-private const val CHANNEL_WEIGHT = 1.6f
-private const val STATUS_WEIGHT = 1.3f
+private const val SERVICE_WEIGHT = 1.2f
+private const val PRICE_WEIGHT = 1.3f
+private const val CHANNEL_WEIGHT = 1.4f
+private const val STATUS_WEIGHT = 1.7f

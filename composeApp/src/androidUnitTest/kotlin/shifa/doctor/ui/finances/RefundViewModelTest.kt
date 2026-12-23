@@ -30,6 +30,8 @@ import shifa.doctor.data.tracking.amountBucket
 import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.amountGreaterThanZero
+import shifa.doctor.generated.resources.financesAmountTooLarge
+import shifa.doctor.generated.resources.financesAmountWholeSums
 import shifa.doctor.generated.resources.financesRefundFailed
 import shifa.doctor.generated.resources.financesRefundTooMuch
 import shifa.doctor.generated.resources.paymentOutcomeUnknown
@@ -179,6 +181,24 @@ class RefundViewModelTest {
         assertThat(writes).isEmpty()
         classToTest.amount("250 000")
         assertThat(classToTest.state.value.amountError).isNull()
+        classToTest.amount("1000.5")
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountWholeSums)
+        classToTest.amount("12345678901234567890")
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountTooLarge)
+    }
+
+    @Test
+    fun `an amount above the backend's cap is refused even when more is left`() {
+        val huge = payment.copy(amountMinor = 3_000_000_000_000_000, refundableMinor = 3_000_000_000_000_000)
+        val classToTest = vm(huge)
+        classToTest.amount("10 000 000 000 001") // 10^15 minor units and one sum
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountTooLarge)
+        assertThat(classToTest.state.value.valid).isFalse()
+        classToTest.send()
+        assertThat(classToTest.state.value.busy).isFalse()
+        assertThat(writes).isEmpty()
+        classToTest.amount("10 000 000 000 000") // the cap itself
+        assertThat(classToTest.state.value.valid).isTrue()
     }
 
     @Test

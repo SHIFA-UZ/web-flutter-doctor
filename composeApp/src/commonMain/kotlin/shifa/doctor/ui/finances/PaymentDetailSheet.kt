@@ -306,18 +306,22 @@ internal fun PaymentDetailSheet(
     // step's key or its lock after a lost answer. A new one each time the step opens, cleared when it closes.
     val refundOwner = remember(state.refunding) { scopedOwner() }
     DisposableEffect(refundOwner) { onDispose { refundOwner.viewModelStore.clear() } }
-    // The refund step closes only through its own Back: a scrim tap must not skip its lock.
-    ShifaSheetHost(onClose, confirmHide = { !state.refunding }) {
-        val payment = state.payment
-        if (state.refunding && payment != null) {
-            RefundStep(
-                refundOwner,
-                clinic.clinicId,
-                payment,
-                viewModel::backFromRefund,
-                viewModel::refunded,
-                viewModel::forbidden,
-            )
+    val payment = state.payment
+    val refund =
+        payment?.takeIf { state.refunding }?.let {
+            viewModel(viewModelStoreOwner = refundOwner) { RefundViewModel(clinic.clinicId, it) }
+        }
+    // The step's own Back: refused while a send runs, and after a lost answer it keeps the lock (RefundViewModel.back).
+    val refundBack = { if (refund?.back() == true) viewModel.backFromRefund() }
+    // In the refund step a scrim tap, a swipe, the system Back, the browser's Back and Esc are that Back, not a close.
+    val hide = {
+        val refunding = state.refunding
+        if (refunding) refundBack()
+        !refunding
+    }
+    ShifaSheetHost(onClose, confirmHide = hide) {
+        if (refund != null) {
+            RefundStep(refund, refundBack, viewModel::refunded, viewModel::forbidden)
         } else {
             PaymentDetailSheetContent(
                 state,
@@ -349,8 +353,11 @@ internal fun PaymentDetailSheetContent(
     onDismissBanner: () -> Unit,
 ) = ShifaTray(tr(Res.string.financesPaymentTitle, payRef(state.ref)), onClose) {
     val p = state.payment
+    // A result (receipt saved, added, failed; refunded) sits at the top, the buttons at the end: scroll back to it.
+    val scroll = rememberScrollState()
+    LaunchedEffect(state.banner) { if (state.banner != null) scroll.animateScrollTo(0) }
     Column(
-        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+        Modifier.weight(1f, fill = false).verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(ShifaSize.S12),
     ) {
         paidWhere(p?.channel)?.let {

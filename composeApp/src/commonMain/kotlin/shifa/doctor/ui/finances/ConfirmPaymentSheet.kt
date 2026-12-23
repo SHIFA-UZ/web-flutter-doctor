@@ -2,9 +2,13 @@ package shifa.doctor.ui.finances
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -15,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
@@ -59,6 +64,7 @@ import shifa.doctor.generated.resources.financesAmountPaid
 import shifa.doctor.generated.resources.financesConfirmFailed
 import shifa.doctor.generated.resources.financesConfirmInfo
 import shifa.doctor.generated.resources.financesConfirmTitle
+import shifa.doctor.generated.resources.financesConfirmedNoRef
 import shifa.doctor.generated.resources.financesHintTooEarly
 import shifa.doctor.generated.resources.financesMethodError
 import shifa.doctor.generated.resources.financesNotCollectedBody
@@ -90,6 +96,7 @@ import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaSize
+import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
 import shifa.doctor.ui.widgets.ShifaChip
 import shifa.doctor.ui.widgets.ShifaDialogSheet
@@ -170,18 +177,26 @@ data class ConfirmPaymentUiState(
     val busy: Boolean = false,
     val error: CodeBanner? = null,
     val noteNeeded: Boolean = false, // the server answered PAYMENT_NOTE_REQUIRED
+    val tries: Int = 0, // Confirm pressed with something to fix: each brings the first error into view
     val unsure: Boolean = false, // unknown outcome: fields locked, only Retry and Close
     val outcome: SheetOutcome? = null,
 ) {
     val amountMinor: Long? get() = Money.parse(amount, target.currency)
 
-    // D6: against the BOOKED price of the visit, whatever service is chosen now.
+    // Why the amount can't be sent: above the backend's cap, a fraction UZS has none of, or nothing above 0.
+    val amountIssue: StringResource?
+        get() =
+            amountProblem(amount, amountMinor, target.currency)
+                ?: Res.string.financesAmountError.takeIf { (amountMinor ?: 0) <= 0 }
+
+    // D6: against the BOOKED price of the visit, whatever service is chosen now; only for an amount that can be sent
+    // (an empty or 0 amount is its own error, not a reason for a note).
     val adjusted: Boolean
-        get() = noteNeeded || (target.priceMinor != null && amountMinor != null && amountMinor != target.priceMinor)
-    val amountError: Boolean get() = tried && (amountMinor ?: 0) <= 0
+        get() = amountIssue == null && (noteNeeded || (target.priceMinor != null && amountMinor != target.priceMinor))
+    val amountError: StringResource? get() = amountIssue.takeIf { tried }
     val methodError: Boolean get() = tried && method == null
     val noteError: Boolean get() = tried && adjusted && note.isBlank()
-    val valid: Boolean get() = (amountMinor ?: 0) > 0 && method != null && !(adjusted && note.isBlank())
+    val valid: Boolean get() = amountIssue == null && method != null && !(adjusted && note.isBlank())
 
     companion object {
         fun booked(target: ConfirmTarget) = ServiceChoice(null, target.serviceTitle.orEmpty(), target.priceMinor)
@@ -271,7 +286,7 @@ class ConfirmPaymentViewModel(
         val s = _state.value
         if (s.busy || s.outcome != null || closed) return
         if (!s.valid) {
-            _state.update { it.copy(tried = true) }
+            _state.update { it.copy(tried = true, tries = it.tries + 1) }
             return
         }
         val t = s.target
@@ -301,6 +316,12 @@ class ConfirmPaymentViewModel(
                             body.reference != null,
                         ),
                     )
+                    // Saved: say so while the receipt uploads (up to the file timeout); the sheet stays locked.
+                    if (s.receipt != null) {
+                        val patient = listOf(t.patientName ?: "—")
+                        val saved = CodeBanner(Res.string.financesConfirmedNoRef, false, args = patient)
+                        _state.update { it.copy(error = saved) }
+                    }
                     val receiptFailed = s.receipt?.let { !attach(done.paymentRef, it) } ?: false
                     _state.update {
                         it.copy(
@@ -537,6 +558,23 @@ internal fun ConfirmPaymentContent(
     val t = state.target
     // After a lost answer only Retry (the same body, the same key) and Close.
     val editable = !state.busy && !state.unsure
+    // The banner (outcome unknown, saved, failed) and the first field error are brought into view: the body scrolls
+    // under fixed buttons, so they can be above the fold (as Services' price errors).
+    val banner = remember { BringIntoViewRequester() }
+    val amountView = remember { BringIntoViewRequester() }
+    val methodView = remember { BringIntoViewRequester() }
+    val noteView = remember { BringIntoViewRequester() }
+    LaunchedEffect(state.error) { if (state.error != null) inView(banner) }
+    val firstError =
+        when {
+            state.amountError != null -> amountView
+            state.methodError -> methodView
+            state.noteError -> noteView
+            else -> null
+        }
+    // On each Confirm with something to fix and on the server's "note required", not while an edit brings an error up
+    // (that would scroll away from the field being typed).
+    LaunchedEffect(state.tries, state.noteNeeded) { if (state.tried) firstError?.let { inView(it) } }
     ShifaDialogSheet(
         tr(Res.string.financesConfirmTitle),
         tr(if (state.unsure) Res.string.retry else Res.string.financesConfirmTitle),
@@ -546,7 +584,7 @@ internal fun ConfirmPaymentContent(
         onCancel = actions.close,
         confirmLoading = state.busy,
     ) {
-        state.error?.let { e -> codeBanner(e)?.let { it() } }
+        state.error?.let { e -> codeBanner(e)?.let { Box(Modifier.bringIntoViewRequester(banner)) { it() } } }
         var open by remember { mutableStateOf(false) }
         ShifaDropdown(
             tr(Res.string.financesServiceLabel),
@@ -564,13 +602,13 @@ internal fun ConfirmPaymentContent(
             state.amount,
             actions.amount,
             tr(Res.string.financesAmountPaid, t.currency),
-            Modifier.fillMaxWidth(),
-            supportingText = if (state.amountError) tr(Res.string.financesAmountError) else null,
-            isError = state.amountError,
+            Modifier.fillMaxWidth().bringIntoViewRequester(amountView),
+            supportingText = state.amountError?.let { tr(it) },
+            isError = state.amountError != null,
             enabled = editable,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
+        Column(Modifier.bringIntoViewRequester(methodView), verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
             FieldLabel(tr(Res.string.financesPaidWith))
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -583,7 +621,7 @@ internal fun ConfirmPaymentContent(
             }
             if (state.methodError) FieldError(tr(Res.string.financesMethodError))
         }
-        Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
+        Column(Modifier.bringIntoViewRequester(noteView), verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
             ShifaInputField(
                 state.note,
                 actions.note,
@@ -604,14 +642,22 @@ internal fun ConfirmPaymentContent(
                 )
             }
         }
-        ShifaInputField(
-            state.reference,
-            actions.reference,
-            tr(Res.string.financesReferenceLabel),
-            Modifier.fillMaxWidth(),
-            supportingText = tr(Res.string.financesReferenceHint),
-            enabled = editable,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Xs)) {
+            ShifaInputField(
+                state.reference,
+                actions.reference,
+                tr(Res.string.financesReferenceLabel),
+                Modifier.fillMaxWidth(),
+                enabled = editable,
+            )
+            // Not the field's supporting text: that is one line, and a phone needs two for this helper.
+            Text(
+                tr(Res.string.financesReferenceHint),
+                Modifier.padding(horizontal = ShifaSpacing.Inset.Sm),
+                style = ShifaTextStyles.caption(),
+                color = ShifaColors.Text.Primary,
+            )
+        }
         Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
             FieldLabel(tr(Res.string.financesReceiptLabel))
             val file = state.receipt
@@ -643,6 +689,12 @@ internal fun ConfirmPaymentContent(
         }
         InfoNote(tr(Res.string.financesConfirmInfo))
     }
+}
+
+// After the frame that lays the message out, so all of it comes into view.
+internal suspend fun inView(r: BringIntoViewRequester) {
+    withFrameNanos {}
+    r.bringIntoView()
 }
 
 /** "Mark as not collected" (DOC-4): a reason, no money. */

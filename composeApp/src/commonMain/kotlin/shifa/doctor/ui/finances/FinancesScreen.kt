@@ -113,8 +113,11 @@ data class FinancesUiState(
     val approvalsCount: Long = 0, // of the page's clinic (the shell's badge can be another clinic's)
     val focusAppointmentId: Long? = null,
     val focusRef: String? = null,
-    val opening: Boolean = false, // looking an appointment up
+    val opening: Long? = null, // the appointment being looked up to open (its row is dimmed)
     val banner: CodeBanner? = null,
+    // The first tab is known (the first count answered or failed, a tap, a link): until then the page shows its
+    // skeleton, so it never shows Approvals and then jumps to Insights.
+    val tabReady: Boolean = false,
 ) {
     val noAccess: Boolean get() = forbidden || (known && clinic == null)
 }
@@ -189,7 +192,7 @@ class FinancesViewModel(
                     it.copy(tab = FinancesTab.Approvals, focusAppointmentId = target.appointmentId, focusRef = null)
                 is FinancesTarget.Payment ->
                     it.copy(tab = FinancesTab.History, focusRef = target.ref, focusAppointmentId = null)
-            }
+            }.copy(tabReady = true)
         }
         tracker.track(FinancesEvents.TabSelected(_state.value.tab.key, "link"))
         apply(clinics.state.value, fromLink = true)
@@ -215,7 +218,7 @@ class FinancesViewModel(
                             count > 0 -> FinancesTab.Approvals
                             else -> FinancesTab.Insights
                         }
-                    it.copy(approvalsCount = count ?: it.approvalsCount, tab = first)
+                    it.copy(approvalsCount = count ?: it.approvalsCount, tab = first, tabReady = true)
                 }
                 if (count != null) tabDecided = true
             }
@@ -250,14 +253,14 @@ class FinancesViewModel(
         found: (CalendarEntry.Appointment, CalendarScope?) -> Unit,
     ) {
         val clinic = _state.value.clinic ?: return
-        if (_state.value.opening) return
-        _state.update { it.copy(opening = true, banner = null) }
+        if (_state.value.opening != null) return
+        _state.update { it.copy(opening = appointmentId, banner = null) }
         viewModelScope.launch {
             val me = profile.me.value?.profile
             val hit =
                 findAppointment(calendar, clinic, me?.id, me?.timeZone, appointmentId, start, doctorId, doctorName)
             _state.update {
-                it.copy(opening = false, banner = if (hit == null) CodeBanner(Res.string.appointmentGone) else null)
+                it.copy(opening = null, banner = if (hit == null) CodeBanner(Res.string.appointmentGone) else null)
             }
             // The page moved on (another clinic) while looking: nothing opens.
             if (_state.value.clinic?.clinicId == clinic.clinicId) hit?.let { (entry, scope) -> found(entry, scope) }
@@ -312,13 +315,14 @@ fun FinancesScreen(
                 },
             )
         }
-    if (state.known && !state.noAccess) TrackScreenView(state.tab.trackScreen)
+    // Only a tab that is shown: before the first count the page is a skeleton.
+    if (state.known && state.tabReady && !state.noAccess) TrackScreenView(state.tab.trackScreen)
     FinancesScreenContent(state, viewModel::selectTab, home, viewModel::dismissBanner) { tab ->
         val clinic = state.clinic ?: return@FinancesScreenContent
         when (tab) {
             FinancesTab.Insights -> InsightsTab(clinic, host)
-            FinancesTab.Approvals -> ApprovalsTab(clinic, state.focusAppointmentId, host)
-            FinancesTab.History -> HistoryTab(clinic, state.focusRef, host)
+            FinancesTab.Approvals -> ApprovalsTab(clinic, state.focusAppointmentId, host, state.opening)
+            FinancesTab.History -> HistoryTab(clinic, state.focusRef, host, state.opening)
         }
     }
 }
@@ -357,7 +361,7 @@ internal fun FinancesScreenContent(
                     Res.drawable.ic_lock_18,
                     body = tr(Res.string.financesNoAccessBody),
                 ) { ShifaSecondaryButton(tr(Res.string.financesBackToHome), home) }
-            !state.known -> ShifaListSkeleton(count = 3)
+            !state.known || !state.tabReady -> ShifaListSkeleton(count = 3)
             else -> {
                 val tabs = FinancesTab.entries
                 UnderlineTabs(

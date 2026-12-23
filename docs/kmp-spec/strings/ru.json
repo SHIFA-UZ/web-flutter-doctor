@@ -3148,5 +3148,19 @@
   "financesReceiptNotUploadedAppointment": "Оплата подтверждена, но чек не загружен. Нажмите «Добавить чек» ниже, чтобы попробовать ещё раз.",
   "financesPaymentUnverified": "Не удалось проверить оплату этого приёма. Повторите, чтобы увидеть, сохранена ли она.",
   "financesKpiRefundNote": "Возвраты учитываются в периоде исходной оплаты, поэтому данные прошлых периодов могут меняться.",
-  "bookingServiceNotSaved": "Приём записан, но услуга не сохранена. Оплата по нему не ожидается."
+  "bookingServiceNotSaved": "Приём записан, но услуга не сохранена. Оплата по нему не ожидается.",
+  "monthOfJanuary": "января",
+  "monthOfFebruary": "февраля",
+  "monthOfMarch": "марта",
+  "monthOfApril": "апреля",
+  "monthOfMay": "мая",
+  "monthOfJune": "июня",
+  "monthOfJuly": "июля",
+  "monthOfAugust": "августа",
+  "monthOfSeptember": "сентября",
+  "monthOfOctober": "октября",
+  "monthOfNovember": "ноября",
+  "monthOfDecember": "декабря",
+  "financesAmountTooLarge": "Слишком большая сумма",
+  "financesAmountWholeSums": "Введите целую сумму в сумах, без тийинов"
 }

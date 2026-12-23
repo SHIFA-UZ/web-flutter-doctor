@@ -359,6 +359,8 @@ fun ShifaDialogSheet(
         // Keyboard focus entering a destructive question lands on the safe button, never on Delete or Discard, so a
         // stray Space or Enter can't throw work away. Delete stays one Tab away.
         val cancelFocus = remember { FocusRequester() }
+        // While the confirm sends, Cancel does nothing (the sheet waits for the answer): it says so by looking off.
+        val cancelEnabled = !confirmLoading
         val actions =
             if (tone == DialogTone.Destructive && cancel != null) {
                 Modifier.focusProperties { onEnter = { cancelFocus.requestFocus() } }.focusGroup()
@@ -368,12 +370,26 @@ fun ShifaDialogSheet(
         if (docked) {
             Column(actions, verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Sm)) {
                 primary(Modifier.fillMaxWidth())
-                cancel?.let { ShifaSecondaryButton(it, onCancel, Modifier.focusRequester(cancelFocus).fillMaxWidth()) }
+                cancel?.let {
+                    ShifaSecondaryButton(
+                        it,
+                        onCancel,
+                        Modifier.focusRequester(cancelFocus).fillMaxWidth(),
+                        enabled = cancelEnabled,
+                    )
+                }
             }
         } else {
             // Dialog board, web: the actions side by side, the secondary first and the primary last.
             Row(actions, horizontalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Md)) {
-                cancel?.let { ShifaSecondaryButton(it, onCancel, Modifier.focusRequester(cancelFocus).weight(1f)) }
+                cancel?.let {
+                    ShifaSecondaryButton(
+                        it,
+                        onCancel,
+                        Modifier.focusRequester(cancelFocus).weight(1f),
+                        enabled = cancelEnabled,
+                    )
+                }
                 primary(Modifier.weight(1f))
             }
         }

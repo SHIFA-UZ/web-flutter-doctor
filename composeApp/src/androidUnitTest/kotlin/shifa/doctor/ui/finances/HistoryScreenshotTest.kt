@@ -20,6 +20,16 @@ class HistoryScreenshotTest {
     @Config(qualifiers = "w1440dp-h960dp-mdpi")
     fun listWide() = captureRoboImage("screenshots/History_listWide.png") { HistoryListWidePreview() }
 
+    // Russian is the longest language: the status badges ("Оплата подтверждена") must stay whole.
+    @Test
+    @Config(qualifiers = "ru-w1440dp-h960dp-mdpi")
+    fun listWideRu() = captureRoboImage("screenshots/History_listWideRu.png") { HistoryListWidePreview() }
+
+    // 840: the table's room in a 1100 window beside the sidebar. The price and the headers stay whole.
+    @Test
+    @Config(qualifiers = "w840dp-h960dp-mdpi")
+    fun listMid() = captureRoboImage("screenshots/History_listMid.png") { HistoryListWidePreview() }
+
     @Test
     fun none() = captureRoboImage("screenshots/History_none.png") { HistoryNonePreview() }
 

@@ -24,14 +24,15 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -123,6 +124,7 @@ import shifa.doctor.ui.theme.ShifaRadius
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
+import shifa.doctor.ui.widgets.DISABLED_ALPHA
 import shifa.doctor.ui.widgets.DataTable
 import shifa.doctor.ui.widgets.DataTableCard
 import shifa.doctor.ui.widgets.DataTableSkeleton
@@ -147,7 +149,9 @@ import shifa.doctor.ui.widgets.ShifaTray
 import shifa.doctor.ui.widgets.StatusBadge
 import shifa.doctor.ui.widgets.StatusTone
 import shifa.doctor.ui.widgets.TableColumn
+import shifa.doctor.ui.widgets.rememberRootListState
 import shifa.doctor.utils.PracticeClock
+import shifa.doctor.utils.displayDate
 import shifa.doctor.utils.displayTime
 import shifa.doctor.utils.displayTimeRange
 import shifa.doctor.utils.tr
@@ -188,6 +192,7 @@ data class ApprovalsUiState(
     val loading: Boolean = true,
     val loadingMore: Boolean = false,
     val error: CodeBanner? = null,
+    val moreFailed: Boolean = false, // [error] is a failed "Load more": shown at the end, where its retry is
     val unavailable: Boolean = false,
     val forbidden: Boolean = false, // a 403: the page shows the no-access state
     val focusId: Long? = null,
@@ -289,7 +294,9 @@ class ApprovalsViewModel(
     /** The next page, only on top of rows that the current filters read (not after a failed or pending change). */
     fun more() {
         val s = _state.value
-        if (s.last || s.rows == null || s.loading || s.error != null || read?.isActive == true) return
+        // A failed "Load more" may be tried again; any other error waits for page 0 (Retry).
+        if (s.last || s.rows == null || s.loading || (s.error != null && !s.moreFailed)) return
+        if (read?.isActive == true) return
         if (typing?.isActive == true) return
         _state.update { it.copy(loadingMore = true) }
         val checking = unverifiedPayments.toSet()
@@ -309,7 +316,7 @@ class ApprovalsViewModel(
                             )
                         }
                     },
-                    ::failed,
+                    { e -> failed(e, more = true) },
                 )
             }
     }
@@ -337,29 +344,33 @@ class ApprovalsViewModel(
             loading = false,
             loadingMore = false,
             error = null,
+            moreFailed = false,
             unavailable = false,
         )
 
     // A failed read keeps the rows (and the unverified visits); the error says why, with Retry.
-    private fun failed(e: Throwable) =
-        _state.update {
-            when {
-                (e as? ApiException)?.status == 403 -> it.copy(loading = false, loadingMore = false, forbidden = true)
-                e.endpointMissing ->
-                    it.copy(loading = false, loadingMore = false, unavailable = true, error = null, focusId = null)
-                else ->
-                    it.copy(
-                        loading = false,
-                        loadingMore = false,
-                        unavailable = false, // the route answers now; this failure is a real one
-                        error =
-                            CodeBanner(
-                                e.toUserMessage(Res.string.clinicFinanceLoadFailed),
-                                requestId = e.requestId,
-                            ),
-                    )
-            }
+    private fun failed(
+        e: Throwable,
+        more: Boolean = false,
+    ) = _state.update {
+        when {
+            (e as? ApiException)?.status == 403 -> it.copy(loading = false, loadingMore = false, forbidden = true)
+            e.endpointMissing ->
+                it.copy(loading = false, loadingMore = false, unavailable = true, error = null, focusId = null)
+            else ->
+                it.copy(
+                    loading = false,
+                    loadingMore = false,
+                    unavailable = false, // the route answers now; this failure is a real one
+                    moreFailed = more,
+                    error =
+                        CodeBanner(
+                            e.toUserMessage(Res.string.clinicFinanceLoadFailed),
+                            requestId = e.requestId,
+                        ),
+                )
         }
+    }
 
     // A filter change starts over on page 0 and drops the focus. Locked while a read runs (section 3: the chips are
     // off during a reload; section 5 rule 13: the setter returns).
@@ -548,6 +559,7 @@ internal fun ApprovalsTab(
     clinic: MyClinic,
     focusAppointmentId: Long?,
     host: FinancesHost,
+    opening: Long?, // the visit the page is looking up to open
 ) {
     // One list per clinic; a later link only moves the focus.
     val vm =
@@ -562,6 +574,9 @@ internal fun ApprovalsTab(
         if (vm.state.value.forbidden) vm.load()
         vm.state.map { it.forbidden }.distinctUntilChanged().collect { if (it) host.noAccess() }
     }
+    // While a visit is looked up no money sheet opens: the panel opening over the page would drop the sheet mid-send,
+    // and its key with it, without the unknown-outcome lock.
+    val lookingUp by rememberUpdatedState(opening != null)
     val actions =
         remember(vm, host) {
             ApprovalsActions(
@@ -574,8 +589,8 @@ internal fun ApprovalsTab(
                 clearFilters = vm::clearFilters,
                 clearFocus = vm::clearFocus,
                 openMenu = vm::openMenu,
-                confirm = vm::confirm,
-                notCollect = vm::notCollect,
+                confirm = { if (!lookingUp) vm.confirm(it) },
+                notCollect = { if (!lookingUp) vm.notCollect(it) },
                 open = { r ->
                     host.openAppointment(
                         r.appointmentId,
@@ -590,7 +605,7 @@ internal fun ApprovalsTab(
                 dismissAlreadyPaid = vm::dismissAlreadyPaid,
             )
         }
-    ApprovalsScreenContent(state, actions)
+    ApprovalsScreenContent(state, actions, opening)
     val forbidden = {
         vm.closeSheets()
         host.noAccess()
@@ -624,13 +639,24 @@ internal fun ApprovalsTab(
 internal fun ApprovalsScreenContent(
     state: ApprovalsUiState,
     actions: ApprovalsActions,
+    opening: Long? = null,
 ) {
     val wide = LocalWideLayout.current
     val rows = state.rows
     val error = state.error
+    // A result (paid, already paid, receipt not uploaded, a failed read) shows at the top of a list that may be
+    // scrolled far down (row 20's "Mark as paid"): back to it, as the clinic workspace does. A tab re-tap goes up too.
+    val list = rememberRootListState()
+    val topError = error?.takeIf { !state.moreFailed }
+    LaunchedEffect(state.success, state.alreadyPaid, state.receiptWarning, topError) {
+        if (state.success != null || state.alreadyPaid || state.receiptWarning || topError != null) {
+            list.animateScrollToItem(0)
+        }
+    }
     PullToRefreshBox(rows != null && state.loading, actions.load, Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = list,
             contentPadding =
                 PaddingValues(
                     top = ShifaSize.S4,
@@ -648,15 +674,20 @@ internal fun ApprovalsScreenContent(
                 rows == null -> item { DataTableSkeleton(tr(Res.string.loading)) }
                 rows.isEmpty() -> item { Empty(state, actions) }
                 else -> {
+                    // Keyed, so a row confirmed above the thumb leaves without its neighbours taking its place.
                     groupRows(state.groups, rows).forEach { (group, inGroup) ->
-                        item { GroupHeader(group) }
+                        item(key = "group-${group.bucket}-${group.clinicDay}") { GroupHeader(group) }
                         if (wide) {
-                            item { GroupTable(inGroup, state, actions) }
+                            item(key = "table-${group.bucket}-${group.clinicDay}") {
+                                GroupTable(inGroup, state, actions, opening)
+                            }
                         } else {
-                            items(inGroup) { RowCard(it, state, actions) }
+                            items(inGroup, key = { it.appointmentId }) { RowCard(it, state, actions, opening) }
                         }
                     }
-                    if (!state.last && state.error == null) {
+                    // A failed "Load more" keeps its error and the button (its retry) here, at the end.
+                    if (state.moreFailed) item { codeBanner(state.error)?.invoke() }
+                    if (!state.last && (state.error == null || state.moreFailed)) {
                         item {
                             ShifaSecondaryButton(
                                 tr(Res.string.clinicFinanceLoadMore),
@@ -690,7 +721,7 @@ private fun LazyListScope.banners(
     rows: List<ApprovalRow>?,
 ) {
     // Over rows read before: they stay, the error says why and Retry reads again.
-    if (rows != null && state.error != null) {
+    if (rows != null && state.error != null && !state.moreFailed) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
                 // No close: the rows below stay those of the last good read until Retry succeeds.
@@ -894,8 +925,8 @@ private fun timeRange(
     }
 }
 
-@Composable
-private fun dayText(row: ApprovalRow): String = localDay(row.clinicDay)?.let { longDate(it) } ?: "—"
+// The confirm sheet's date form (23.12.2026): one form along the flow.
+private fun dayText(row: ApprovalRow): String = localDay(row.clinicDay)?.let { displayDate(it) } ?: "—"
 
 /** The Payment cell's second line: why the visit waits, or why it can't be marked yet. */
 @Composable
@@ -932,6 +963,7 @@ private fun RowActions(
         Modifier.weight(1f, fill = full),
         enabled = on,
         size = ShifaButtonSize.Compact,
+        maxLines = 2, // "Отметить как оплаченный" in a table cell
     )
     if (on) {
         ShifaIconButton(
@@ -948,19 +980,23 @@ private fun GroupTable(
     rows: List<ApprovalRow>,
     state: ApprovalsUiState,
     actions: ApprovalsActions,
+    opening: Long?,
 ) = DataTable(
+    // The price and the headers stay whole on one line; "Mark as paid" may take two lines (Russian, Uzbek); the
+    // service wraps and the patient and doctor are cut at the end when the table is narrow.
     listOf(
         TableColumn(tr(Res.string.financesColAppointment), 1.1f),
-        TableColumn(tr(Res.string.patient), 1.4f),
-        TableColumn(tr(Res.string.financesServiceLabel), 1.2f),
-        TableColumn(tr(Res.string.doctor), 1.1f),
-        TableColumn(tr(Res.string.financesColPrice), 1.2f),
-        TableColumn(tr(Res.string.financesColPayment), 1.5f),
-        TableColumn(tr(Res.string.financesColAction), 1.5f),
+        TableColumn(tr(Res.string.patient), 1.2f),
+        TableColumn(tr(Res.string.financesServiceLabel), 1.1f),
+        TableColumn(tr(Res.string.doctor), 1.0f),
+        TableColumn(tr(Res.string.financesColPrice), 1.3f),
+        TableColumn(tr(Res.string.financesColPayment), 1.4f),
+        TableColumn(tr(Res.string.financesColAction), 1.8f),
     ),
     rows,
     actions.open,
     selected = { it.appointmentId == state.focusId },
+    dimmed = { it.appointmentId == opening },
 ) { row, column ->
     when (column) {
         0 ->
@@ -973,15 +1009,10 @@ private fun GroupTable(
                 cellText(row.patientName ?: "—")
                 row.patientId?.let { small(patientDisplayId(it)) }
             }
-        2 -> cellText(row.serviceTitle ?: "—")
+        2 -> cellText(row.serviceTitle ?: "—", wrap = true)
         3 -> cellText(row.doctorName ?: "—")
-        // Wraps instead of cutting the currency off on a narrow table.
-        4 ->
-            Text(
-                moneyText(row.priceMinor, row.currency),
-                style = ShifaTextStyles.tableCell().copy(fontWeight = FontWeight.Bold),
-                color = ShifaColors.Text.Primary,
-            )
+        // One line: an amount never breaks inside itself (its column is sized for it).
+        4 -> cellText(moneyText(row.priceMinor, row.currency), bold = true)
         5 -> PaymentCell(row)
         else -> RowActions(row, state, actions)
     }
@@ -992,8 +1023,13 @@ private fun RowCard(
     row: ApprovalRow,
     state: ApprovalsUiState,
     actions: ApprovalsActions,
+    opening: Long?,
 ) = Column(
-    Modifier.fillMaxWidth().background(ShifaColors.Bg.Surface, ShifaRadius.ControlLg).padding(ShifaSize.S8),
+    Modifier
+        .fillMaxWidth()
+        .then(if (row.appointmentId == opening) Modifier.alpha(DISABLED_ALPHA) else Modifier)
+        .background(ShifaColors.Bg.Surface, ShifaRadius.ControlLg)
+        .padding(ShifaSize.S8),
     verticalArrangement = Arrangement.spacedBy(ShifaSize.S8),
 ) {
     DataTableCard(

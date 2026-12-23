@@ -48,5 +48,8 @@ class MoneyTest {
         assertThat(Money.compact(100_000_000_000)).isEqualTo("1B")
         assertThat(Money.compact(-15_000_000)).isEqualTo("\u2212150K")
         assertThat(Money.compact(250_050)).isEqualTo("2.5K")
+        // The backend's cap (10^15 minor units) is 10 trillion sums: a total can reach it.
+        assertThat(Money.compact(1_000_000_000_000_000)).isEqualTo("10T")
+        assertThat(Money.compact(99_995_000_000_000)).isEqualTo("1T")
     }
 }

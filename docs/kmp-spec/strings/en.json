@@ -3148,5 +3148,19 @@
   "financesReceiptNotUploadedAppointment": "The payment is confirmed, but the receipt wasn't uploaded. Use Add receipt below to try again.",
   "financesPaymentUnverified": "We couldn't check this visit's payment. Retry to see whether it was saved.",
   "financesKpiRefundNote": "Refunds are counted in the period of the original payment, so earlier periods can change.",
-  "bookingServiceNotSaved": "Booked, but the service was not saved with this visit. No payment is due for it."
+  "bookingServiceNotSaved": "Booked, but the service was not saved with this visit. No payment is due for it.",
+  "monthOfJanuary": "January",
+  "monthOfFebruary": "February",
+  "monthOfMarch": "March",
+  "monthOfApril": "April",
+  "monthOfMay": "May",
+  "monthOfJune": "June",
+  "monthOfJuly": "July",
+  "monthOfAugust": "August",
+  "monthOfSeptember": "September",
+  "monthOfOctober": "October",
+  "monthOfNovember": "November",
+  "monthOfDecember": "December",
+  "financesAmountTooLarge": "This amount is too large",
+  "financesAmountWholeSums": "Enter whole sums, without tiyin"
 }

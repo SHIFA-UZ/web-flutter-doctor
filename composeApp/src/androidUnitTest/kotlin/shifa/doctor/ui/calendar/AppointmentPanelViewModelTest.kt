@@ -11,6 +11,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,6 +43,7 @@ import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentCancelled
 import shifa.doctor.generated.resources.appointmentMoved
+import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.durationChanged
 import shifa.doctor.generated.resources.financesConfirmedNoRef
 import shifa.doctor.generated.resources.financesNoAccessBody
@@ -85,6 +87,9 @@ class AppointmentPanelViewModelTest {
     private var detailJson =
         """{"id":7,"paymentStatus":"PAY_IN_CLINIC","paymentAmountMinor":15000000,"paymentCurrency":"UZS","serviceTitle":"Consultation","clinicId":1,"canConfirmPayment":true,"refundRequired":true}"""
     private val detailReads = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    // Set: day reads wait for it (a check held in flight).
+    private var dayHold: CompletableDeferred<Unit>? = null
     private val engine =
         MockEngine { req ->
             val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -95,6 +100,7 @@ class AppointmentPanelViewModelTest {
             if (req.method == HttpMethod.Get) {
                 val day = req.url.parameters["day"]!!
                 read += day
+                dayHold?.await()
                 req.url.parameters["doctorId"]?.let { doctors += it }
                 if (empty) return@MockEngine respond("[]", HttpStatusCode.OK, json)
                 if (day == failDay) {
@@ -704,12 +710,22 @@ class AppointmentPanelViewModelTest {
         assertThat(read).contains(today.toString())
         Thread.sleep(100)
         assertThat(again.state.value.canConfirm).isFalse()
+        // The failed check says so (Retry no longer looks as if it did nothing) and its link is on again.
+        assertThat(again.state.value.banner?.text).isEqualTo(Res.string.clinicFinanceLoadFailed)
+        assertThat(again.state.value.verifying).isFalse()
 
         // Retry: the day reads now, so the server's row decides again.
         failDay = null
         read.clear()
+        val hold = CompletableDeferred<Unit>().also { dayHold = it }
         again.verifyPayment()
+        settle { read.contains(today.toString()) }
+        again.verifyPayment() // a second tap while the check runs starts nothing
+        assertThat(again.state.value.verifying).isTrue()
+        hold.complete(Unit)
         settle { !again.state.value.paymentUnverified }
+        assertThat(read.count { it == today.toString() }).isEqualTo(1)
+        assertThat(again.state.value.banner).isNull() // the failed check's text went with the success
         assertThat(read).contains(today.toString())
         assertThat(again.state.value.paymentUnverified).isFalse()
         assertThat(again.state.value.canConfirm).isTrue()

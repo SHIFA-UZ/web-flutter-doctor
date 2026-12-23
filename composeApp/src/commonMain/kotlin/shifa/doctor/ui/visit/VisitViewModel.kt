@@ -82,6 +82,7 @@ import shifa.doctor.generated.resources.aiNotesUploaded
 import shifa.doctor.generated.resources.amountGreaterThanZero
 import shifa.doctor.generated.resources.appointmentLoadFailed
 import shifa.doctor.generated.resources.appointmentPlanNoLinesOnTooth
+import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.dentalDocSaveFailed
 import shifa.doctor.generated.resources.dentalLoadFailed
 import shifa.doctor.generated.resources.endFailed
@@ -223,6 +224,8 @@ data class VisitUiState(
     val cameraDenied: Boolean = false,
     // FU-D1: a payment confirm (here or in the panel) had an unknown outcome and no read has checked it since.
     val paymentUnverified: Boolean = false,
+    // That check (Retry) runs: its link is off until it answers.
+    val verifyingPayment: Boolean = false,
 ) {
     val kind: VisitKind get() = visit?.kind ?: VisitKind.InPerson
 
@@ -305,6 +308,7 @@ class VisitViewModel(
     // the screen settled it and can't lift a newer lock; [verifying] is the one payment check out, from [verifySince].
     private var paymentEpoch = 0
     private var verifying: Job? = null
+    private var checkFailed: CodeBanner? = null // the last failed payment check's text
     private var verifySince = -1
 
     fun load() {
@@ -960,11 +964,28 @@ class VisitViewModel(
         verifying?.cancel()
         val since = paymentEpoch
         verifySince = since
+        _state.update { it.copy(verifyingPayment = true) }
         verifying =
             viewModelScope.launch {
-                appointments.detail(appointmentId).onSuccess { d ->
-                    _state.update { it.withRead(it.visit?.withPaymentOf(d) ?: d, since) }
-                }
+                appointments.detail(appointmentId).fold(
+                    { d ->
+                        _state.update { s ->
+                            // A success takes an earlier failed check's text away.
+                            val banner = s.banner.takeUnless { it == checkFailed }
+                            s.withRead(s.visit?.withPaymentOf(d) ?: d, since)
+                                .copy(verifyingPayment = false, banner = banner)
+                        }
+                    },
+                    // A lock stays; the screen says why (else Retry looked as if it did nothing). Without a lock the
+                    // sheet's own message (already paid, no access) stays.
+                    { e ->
+                        val text = e.toUserMessage(Res.string.clinicFinanceLoadFailed)
+                        val failed = CodeBanner(text, requestId = e.requestId).also { checkFailed = it }
+                        _state.update {
+                            it.copy(verifyingPayment = false, banner = if (it.paymentUnverified) failed else it.banner)
+                        }
+                    },
+                )
             }
     }
 

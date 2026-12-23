@@ -1374,6 +1374,8 @@
     <string name="financesAlreadyConfirmedRef">Bu qabul allaqachon to'langan deb belgilangan (%1$s).</string>
     <string name="financesAmountError">Bemor to'lagan summani kiriting</string>
     <string name="financesAmountPaid">To'langan summa, %1$s</string>
+    <string name="financesAmountTooLarge">Summa juda katta</string>
+    <string name="financesAmountWholeSums">Summani butun so'mda, tiyinsiz kiriting</string>
     <string name="financesApprovalsEmptyBody">Tasdiqlashni kutayotgan klinikadagi to'lovlar yo'q.</string>
     <string name="financesApprovalsEmptyTitle">Hammasi tasdiqlangan</string>
     <string name="financesApprovalsFocus">Qabuldan ochilgan %1$s uchun tasdiqlanadigan to'lov ko'rsatilmoqda.</string>
@@ -1938,6 +1940,18 @@
     <string name="monthNovember">Noyabr</string>
     <string name="monthOct">Okt</string>
     <string name="monthOctober">Oktabr</string>
+    <string name="monthOfApril">Aprel</string>
+    <string name="monthOfAugust">Avgust</string>
+    <string name="monthOfDecember">Dekabr</string>
+    <string name="monthOfFebruary">Fevral</string>
+    <string name="monthOfJanuary">Yanvar</string>
+    <string name="monthOfJuly">Iyul</string>
+    <string name="monthOfJune">Iyun</string>
+    <string name="monthOfMarch">Mart</string>
+    <string name="monthOfMay">May</string>
+    <string name="monthOfNovember">Noyabr</string>
+    <string name="monthOfOctober">Oktabr</string>
+    <string name="monthOfSeptember">Sentabr</string>
     <string name="monthSep">Sen</string>
     <string name="monthSeptember">Sentabr</string>
     <string name="more">Yana</string>

@@ -8,6 +8,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -39,6 +40,9 @@ class FinancesViewModelTest {
 
     // The day (and doctor) the calendar answers with visit 77; any other day is empty.
     private var visitDay = "2026-12-22"
+
+    // Set: the count waits for it (a count read held in flight).
+    private var countHold: CompletableDeferred<Unit>? = null
     private val client =
         createHttpClient(
             { null },
@@ -56,7 +60,10 @@ class FinancesViewModelTest {
                             )
                         path.endsWith("approvals/count") && countFails ->
                             return@MockEngine respond("{}", HttpStatusCode.InternalServerError)
-                        path.endsWith("approvals/count") -> """{"count":$count}"""
+                        path.endsWith("approvals/count") -> {
+                            countHold?.await()
+                            """{"count":$count}"""
+                        }
                         path == "calendar" && req.url.parameters["day"] == visitDay ->
                             """[{"type":"APPOINTMENT","appointmentId":77,"startAt":"2026-12-22T18:30:00Z","endAt":"2026-12-22T19:00:00Z","patientName":"Dilnoza"}]"""
                         path == "calendar" -> "[]"
@@ -124,9 +131,15 @@ class FinancesViewModelTest {
 
     @Test
     fun `the first tab is Approvals when something waits, else Insights`() {
+        val hold = CompletableDeferred<Unit>().also { countHold = it }
         val waiting = vm()
+        // No tab is drawn before the first count decides it (Approvals, then a jump to Insights).
+        waitFor { paths.any { it.endsWith("approvals/count") } }
+        assertThat(waiting.state.value.tabReady).isFalse()
+        hold.complete(Unit)
         waitFor { waiting.state.value.approvalsCount == 3L }
         assertThat(waiting.state.value.tab).isEqualTo(FinancesTab.Approvals)
+        assertThat(waiting.state.value.tabReady).isTrue()
         count = 0
         val none = vm()
         waitFor { paths.count { it.endsWith("approvals/count") } == 2 }
@@ -138,6 +151,7 @@ class FinancesViewModelTest {
         countFails = true
         val classToTest = vm()
         waitFor { paths.count { it.endsWith("approvals/count") } == 1 }
+        waitFor { classToTest.state.value.tabReady } // a failed count shows the tab it has
         countFails = false
         count = 0
         finances.touch() // a confirm on the last waiting visit, its receipt upload still running

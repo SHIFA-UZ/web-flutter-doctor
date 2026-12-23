@@ -1374,6 +1374,8 @@
     <string name="financesAlreadyConfirmedRef">This visit is already marked as paid (%1$s).</string>
     <string name="financesAmountError">Enter the amount the patient paid</string>
     <string name="financesAmountPaid">Amount paid, %1$s</string>
+    <string name="financesAmountTooLarge">This amount is too large</string>
+    <string name="financesAmountWholeSums">Enter whole sums, without tiyin</string>
     <string name="financesApprovalsEmptyBody">No payments at the clinic are waiting for approval.</string>
     <string name="financesApprovalsEmptyTitle">All caught up</string>
     <string name="financesApprovalsFocus">Showing the payment to approve for %1$s, opened from an appointment.</string>
@@ -1938,6 +1940,18 @@
     <string name="monthNovember">November</string>
     <string name="monthOct">Oct</string>
     <string name="monthOctober">October</string>
+    <string name="monthOfApril">April</string>
+    <string name="monthOfAugust">August</string>
+    <string name="monthOfDecember">December</string>
+    <string name="monthOfFebruary">February</string>
+    <string name="monthOfJanuary">January</string>
+    <string name="monthOfJuly">July</string>
+    <string name="monthOfJune">June</string>
+    <string name="monthOfMarch">March</string>
+    <string name="monthOfMay">May</string>
+    <string name="monthOfNovember">November</string>
+    <string name="monthOfOctober">October</string>
+    <string name="monthOfSeptember">September</string>
     <string name="monthSep">Sep</string>
     <string name="monthSeptember">September</string>
     <string name="more">More</string>

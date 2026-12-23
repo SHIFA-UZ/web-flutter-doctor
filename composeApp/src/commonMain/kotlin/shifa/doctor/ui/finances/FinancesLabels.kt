@@ -35,6 +35,8 @@ import shifa.doctor.generated.resources.clinicPaymentMethodCash
 import shifa.doctor.generated.resources.financesAllDoctors
 import shifa.doctor.generated.resources.financesAlreadyConfirmed
 import shifa.doctor.generated.resources.financesAlreadyConfirmedRef
+import shifa.doctor.generated.resources.financesAmountTooLarge
+import shifa.doctor.generated.resources.financesAmountWholeSums
 import shifa.doctor.generated.resources.financesAtClinic
 import shifa.doctor.generated.resources.financesInApp
 import shifa.doctor.generated.resources.financesMethodBankTransfer
@@ -165,6 +167,29 @@ internal fun compactText(
     currency: String?,
 ): String = currency?.let { Money.compact(minor) + "\u00A0" + it } ?: "—"
 
+/** The backend refuses an amount above 10^15 minor units. */
+internal const val AMOUNT_CAP_MINOR = 1_000_000_000_000_000L
+
+// More digits than any amount up to the cap has: Money.parse gives null for some of these (beyond Long).
+private const val AMOUNT_CAP_DIGITS = 16
+
+/**
+ * Why [text], read as [minor] in [currency], is an amount the backend would refuse or the field can't read: above the
+ * cap (also a number too long to read), or a fraction UZS doesn't have. Null otherwise; "0" and empty are the caller's.
+ */
+internal fun amountProblem(
+    text: String,
+    minor: Long?,
+    currency: String?,
+): StringResource? =
+    when {
+        minor != null -> Res.string.financesAmountTooLarge.takeIf { minor > AMOUNT_CAP_MINOR }
+        text.count(Char::isDigit) > AMOUNT_CAP_DIGITS -> Res.string.financesAmountTooLarge
+        currency.equals("UZS", ignoreCase = true) && text.any { it == '.' || it == ',' } ->
+            Res.string.financesAmountWholeSums
+        else -> null
+    }
+
 private val RECEIPT_EXTENSIONS = setOf("pdf", "jpg", "jpeg", "png")
 private const val RECEIPT_MAX_BYTES = 10 * 1024 * 1024
 
@@ -224,29 +249,32 @@ internal suspend fun ClinicsRepository.doctorOptions(clinicId: Long): List<Finan
         .mapNotNull { m -> m.doctorProfileId?.let { FinanceOption(it, m.displayName) } }
         .sortedBy { it.name.orEmpty().lowercase() }
 
-/** A table cell's one line, cut with an ellipsis; [bold] for a row's main value. */
+/** A table cell's one line, cut with an ellipsis ([wrap]: whole, on more lines); [bold] for a row's main value. */
 @Composable
 internal fun cellText(
     text: String,
     bold: Boolean = false,
+    wrap: Boolean = false,
 ) = Text(
     text,
     style = ShifaTextStyles.tableCell().let { if (bold) it.copy(fontWeight = FontWeight.Bold) else it },
     color = ShifaColors.Text.Primary,
-    maxLines = 1,
+    maxLines = if (wrap) Int.MAX_VALUE else 1,
     overflow = TextOverflow.Ellipsis,
 )
 
-/** A cell's small second line, cut with an ellipsis. */
+/** A cell's small second line, cut with an ellipsis ([wrap]: whole, on more lines). */
 @Composable
-internal fun small(text: String) =
-    Text(
-        text,
-        style = ShifaTextStyles.metaSmall(),
-        color = ShifaColors.Text.Tertiary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+internal fun small(
+    text: String,
+    wrap: Boolean = false,
+) = Text(
+    text,
+    style = ShifaTextStyles.metaSmall(),
+    color = ShifaColors.Text.Tertiary,
+    maxLines = if (wrap) Int.MAX_VALUE else 1,
+    overflow = TextOverflow.Ellipsis,
+)
 
 /** A filter dropdown of History and Insights; [open] holds which of the screen's dropdowns ([n]) is open. */
 @Composable

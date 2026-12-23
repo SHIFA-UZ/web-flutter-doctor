@@ -31,6 +31,9 @@ import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.data.treatmentplans.TreatmentPlansRepository
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.financesAlreadyConfirmed
+import shifa.doctor.generated.resources.financesAmountError
+import shifa.doctor.generated.resources.financesAmountTooLarge
+import shifa.doctor.generated.resources.financesAmountWholeSums
 import shifa.doctor.generated.resources.financesConfirmFailed
 import shifa.doctor.generated.resources.financesHintTooEarly
 import shifa.doctor.generated.resources.financesNotConfirmable
@@ -239,8 +242,32 @@ class ConfirmPaymentViewModelTest {
         val classToTest = vm()
         classToTest.amount("")
         classToTest.confirm()
-        assertThat(classToTest.state.value.amountError).isTrue()
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountError)
         assertThat(classToTest.state.value.methodError).isTrue()
+        assertThat(writes).isEmpty()
+    }
+
+    @Test
+    fun `a fraction, a sum above the backend's cap and 0 each say what is wrong, and 0 asks for no note`() {
+        val classToTest = vm()
+        classToTest.method(PayMethod.Cash)
+        classToTest.amount("1500.50")
+        classToTest.confirm()
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountWholeSums)
+        classToTest.note("Paid ahead for the series") // so nothing but the amount stops a send
+        classToTest.amount("10 000 000 000 001") // one sum over 10^15 minor units
+        classToTest.confirm()
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountTooLarge)
+        classToTest.amount("12345678901234567890") // beyond what a Long holds
+        classToTest.confirm()
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountTooLarge)
+        assertThat(classToTest.state.value.busy).isFalse()
+        classToTest.amount("10 000 000 000 000") // the cap itself
+        assertThat(classToTest.state.value.amountError).isNull()
+        classToTest.amount("0")
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesAmountError)
+        assertThat(classToTest.state.value.adjusted).isFalse()
+        assertThat(classToTest.state.value.noteError).isFalse()
         assertThat(writes).isEmpty()
     }
 

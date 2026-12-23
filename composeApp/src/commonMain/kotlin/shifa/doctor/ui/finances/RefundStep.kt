@@ -3,10 +3,13 @@ package shifa.doctor.ui.finances
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -18,13 +21,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -171,12 +174,15 @@ data class RefundUiState(
             }
     val cardAllowed: Boolean get() = "CARD" in payment.refundRoutes
     val full: Boolean get() = amountMinor == payment.refundableMinor && payment.refundedMinor == 0L
-    val valid: Boolean get() = payment.canRefund && (amountMinor ?: 0) in 1..payment.refundableMinor
+
+    // Above 0, not above what is left, not above the backend's cap ([amountError] says which).
+    val valid: Boolean get() = payment.canRefund && amountError == null
 
     /** The amount field's error, as typed (its argument is what can be refunded). */
     val amountError: StringResource?
         get() =
-            when {
+            // Above the backend's cap, a fraction UZS has none of, or a number too long to read: not "more than 0".
+            amountProblem(amount, amountMinor, payment.currency) ?: when {
                 (amountMinor ?: 0) <= 0 -> Res.string.amountGreaterThanZero
                 (amountMinor ?: 0) > payment.refundableMinor -> Res.string.financesRefundTooMuch
                 else -> null
@@ -356,27 +362,21 @@ class RefundViewModel(
 }
 
 /**
- * The refund step of the payment sheet (DOC-10); [onRefunded] gets the refunded amount in minor units. [owner] is the
- * step's own store, held by the opener above its sheet host: the key and the typed amount go when the opener leaves the
- * step, never when a resize across 560 swaps the tray and the dialog.
+ * The refund step of the payment sheet (DOC-10); [onRefunded] gets the refunded amount in minor units. [vm] lives in
+ * the step's own store, held by the opener above its sheet host: the key and the typed amount go when the opener leaves
+ * the step, never when a resize across 560 swaps the tray and the dialog.
  */
 @Composable
 internal fun RefundStep(
-    owner: ViewModelStoreOwner,
-    clinicId: Long,
-    payment: PaymentDetail,
+    vm: RefundViewModel,
     onBack: () -> Unit,
     onRefunded: (Long) -> Unit,
     onForbidden: () -> Unit,
 ) {
-    val vm = viewModel(viewModelStoreOwner = owner) { RefundViewModel(clinicId, payment) }
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.refunded) { state.refunded?.let(onRefunded) }
     LaunchedEffect(state.forbidden) { if (state.forbidden) onForbidden() }
-    RefundContent(
-        state,
-        RefundActions(vm::amount, vm::percent, vm::route, vm::reason, vm::send) { if (vm.back()) onBack() },
-    )
+    RefundContent(state, RefundActions(vm::amount, vm::percent, vm::route, vm::reason, vm::send, onBack))
 }
 
 /** The refund step's callbacks; the defaults do nothing (previews). */
@@ -409,6 +409,9 @@ internal fun RefundContent(
     val left = p.refundableMinor
     // After a lost answer only Retry (the same body, the same key) and Close.
     val editable = !state.busy && !state.unsure
+    // The banner (outcome unknown, failed, refunded meanwhile) comes into view: the body scrolls under the buttons.
+    val banner = remember { BringIntoViewRequester() }
+    LaunchedEffect(state.error) { if (state.error != null) inView(banner) }
     ShifaDialogSheet(
         tr(Res.string.financesRefundPayment),
         when {
@@ -426,7 +429,7 @@ internal fun RefundContent(
         confirmLoading = state.busy,
         confirmEnabled = state.valid,
     ) {
-        state.error?.let { e -> codeBanner(e)?.let { it() } }
+        state.error?.let { e -> codeBanner(e)?.let { Box(Modifier.bringIntoViewRequester(banner)) { it() } } }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -450,7 +453,8 @@ internal fun RefundContent(
             actions.amount,
             tr(Res.string.financesRefundAmount, currency.orEmpty()),
             Modifier.fillMaxWidth(),
-            supportingText = fieldError,
+            // The line stays when empty, so the sheet keeps its height while the amount is typed.
+            supportingText = fieldError.orEmpty(),
             isError = fieldError != null,
             enabled = editable,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -508,8 +512,9 @@ internal fun RefundContent(
             Modifier.fillMaxWidth(),
         )
         // The hand-over instruction only for an amount that can be sent, and never after a lost answer: the money may
-        // already have been handed back.
-        if (state.valid && !state.unsure) {
+        // already have been handed back. While the amount can't be sent its place stays (unseen, unread), so the sheet
+        // keeps its height with every key.
+        if (!state.unsure) {
             val amount = moneyText(minor, currency)
             ShifaBanner(
                 if (state.route == "CARD") {
@@ -519,6 +524,7 @@ internal fun RefundContent(
                 },
                 Res.drawable.ic_alert_circle_16,
                 ShifaBannerType.Warning,
+                if (state.valid) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
             )
         }
     }
