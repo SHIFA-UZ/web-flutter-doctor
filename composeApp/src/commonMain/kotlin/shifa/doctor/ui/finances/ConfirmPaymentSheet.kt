@@ -318,12 +318,7 @@ class ConfirmPaymentViewModel(
         file: UploadFile,
     ): Boolean {
         if (ref.isBlank()) return false
-        val result = repo.attachReceipt(clinicId, ref, file)
-        result.fold(
-            { tracker.track(FinancesEvents.ReceiptAttached("confirm")) },
-            { tracker.track(FinancesEvents.ReceiptAttachFailed("confirm", it.toFailureReason())) },
-        )
-        return result.isSuccess
+        return repo.attachReceiptTracked(clinicId, ref, file, tracker, "confirm").isSuccess
     }
 
     private fun failed(

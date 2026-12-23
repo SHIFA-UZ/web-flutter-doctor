@@ -23,7 +23,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +42,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.DrawableResource
 import shifa.doctor.data.api.endpointMissing
@@ -66,7 +64,6 @@ import shifa.doctor.generated.resources.bookingServiceNone
 import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.clinicServiceCurrencyLabel
 import shifa.doctor.generated.resources.doctor
-import shifa.doctor.generated.resources.financesAllDoctors
 import shifa.doctor.generated.resources.financesAllPayments
 import shifa.doctor.generated.resources.financesAtClinic
 import shifa.doctor.generated.resources.financesBucketSummary
@@ -94,13 +91,11 @@ import shifa.doctor.generated.resources.financesPeriodThisMonth
 import shifa.doctor.generated.resources.financesRefundsCount
 import shifa.doctor.generated.resources.financesShareOfCollected
 import shifa.doctor.generated.resources.financesToApproveFoot
-import shifa.doctor.generated.resources.financesUnavailable
 import shifa.doctor.generated.resources.financesWeekOf
 import shifa.doctor.generated.resources.ic_alert_circle_20
 import shifa.doctor.generated.resources.ic_check_circle_20
 import shifa.doctor.generated.resources.ic_phone_20
 import shifa.doctor.generated.resources.ic_users_20
-import shifa.doctor.generated.resources.ic_wallet_22
 import shifa.doctor.generated.resources.other
 import shifa.doctor.generated.resources.paymentRefunded
 import shifa.doctor.generated.resources.retry
@@ -119,7 +114,6 @@ import shifa.doctor.ui.widgets.BarRow
 import shifa.doctor.ui.widgets.ChartLegend
 import shifa.doctor.ui.widgets.ChartSeries
 import shifa.doctor.ui.widgets.DonutSlice
-import shifa.doctor.ui.widgets.EmptyState
 import shifa.doctor.ui.widgets.KpiCard
 import shifa.doctor.ui.widgets.KpiTone
 import shifa.doctor.ui.widgets.LocalWideLayout
@@ -127,11 +121,9 @@ import shifa.doctor.ui.widgets.ShifaBarChart
 import shifa.doctor.ui.widgets.ShifaBarList
 import shifa.doctor.ui.widgets.ShifaChip
 import shifa.doctor.ui.widgets.ShifaDonut
-import shifa.doctor.ui.widgets.ShifaDropdown
 import shifa.doctor.ui.widgets.ShifaHeatMap
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
-import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaSkeleton
 import shifa.doctor.ui.widgets.heatAlpha
 import shifa.doctor.utils.Money
@@ -375,10 +367,7 @@ internal fun InsightsScreenContent(
             Filters(state, actions, wide)
             val error = state.error
             when {
-                state.unavailable ->
-                    EmptyState(tr(Res.string.financesUnavailable), Res.drawable.ic_wallet_22) {
-                        ShifaSecondaryButton(tr(Res.string.retry), actions.load)
-                    }
+                state.unavailable -> FinancesUnavailable(actions.load)
                 data == null && error != null ->
                     ShifaLoadError(
                         tr(error.text),
@@ -408,28 +397,11 @@ private fun Filters(
     wide: Boolean,
 ) {
     // Which dropdown is open (one at a time).
-    var open by remember { mutableStateOf<Int?>(null) }
-
-    @Composable
-    fun <T> Choice(
-        n: Int,
-        label: String,
-        options: List<Pair<T, String>>,
-        value: T,
-        pick: (T) -> Unit,
-        modifier: Modifier,
-    ) = ShifaDropdown(
-        label,
-        options.map { it.second },
-        options.firstOrNull { it.first == value }?.second,
-        { pick(options[it].first) },
-        open == n,
-        { open = if (it) n else null },
-        modifier,
-    )
+    val open = remember { mutableStateOf<Int?>(null) }
 
     val period: @Composable (Modifier) -> Unit = {
         Choice(
+            open,
             0,
             tr(Res.string.financesPeriod),
             listOf(
@@ -445,10 +417,10 @@ private fun Filters(
     }
     val doctor: @Composable (Modifier) -> Unit = {
         Choice(
+            open,
             1,
             tr(Res.string.doctor),
-            listOf<Pair<Long?, String>>(null to tr(Res.string.financesAllDoctors)) +
-                state.doctorOptions.map { d -> d.id to historyCellText(d.name) },
+            doctorChoices(state.doctorOptions),
             state.doctorId,
             actions.doctor,
             it,
@@ -473,6 +445,7 @@ private fun Filters(
         } else {
             {
                 Choice(
+                    open,
                     2,
                     tr(Res.string.clinicServiceCurrencyLabel),
                     currencies.map { c -> c to c },
@@ -639,8 +612,6 @@ private fun channelSeries() =
         ChartSeries(tr(Res.string.financesAtClinic), ShifaColors.Chart.Series3),
     )
 
-private fun localDay(text: String?): LocalDate? = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-
 @Composable
 private fun OverTime(
     data: Insights,
@@ -668,7 +639,7 @@ private fun OverTime(
         tr(Res.string.financesChartOverTime),
         selected = selected,
         onSelect = actions.selectBucket,
-        axisLabel = { if (c == null) "—" else Money.compact(it, c) },
+        axisLabel = { if (c == null) "—" else Money.compact(it) },
         labelEvery = ceil(groups.size / if (wide) 9.0 else 5.0).toInt(),
     )
     ChartLegend(series)

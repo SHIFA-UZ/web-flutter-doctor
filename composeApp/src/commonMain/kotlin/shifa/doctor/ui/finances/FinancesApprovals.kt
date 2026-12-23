@@ -32,7 +32,6 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -45,7 +44,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.datetime.LocalDate
 import shifa.doctor.data.api.endpointMissing
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toUserMessage
@@ -73,8 +71,6 @@ import shifa.doctor.generated.resources.clinicFinanceLoadMore
 import shifa.doctor.generated.resources.doctor
 import shifa.doctor.generated.resources.financesAllDoctors
 import shifa.doctor.generated.resources.financesAllServices
-import shifa.doctor.generated.resources.financesAlreadyConfirmed
-import shifa.doctor.generated.resources.financesAlreadyConfirmedRef
 import shifa.doctor.generated.resources.financesApprovalsEmptyBody
 import shifa.doctor.generated.resources.financesApprovalsEmptyTitle
 import shifa.doctor.generated.resources.financesApprovalsFocus
@@ -104,7 +100,6 @@ import shifa.doctor.generated.resources.financesPaymentConfirmedRef
 import shifa.doctor.generated.resources.financesReceiptNotUploaded
 import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.financesTomorrow
-import shifa.doctor.generated.resources.financesUnavailable
 import shifa.doctor.generated.resources.financesViewInHistory
 import shifa.doctor.generated.resources.ic_alert_circle_16
 import shifa.doctor.generated.resources.ic_more_v_16
@@ -623,11 +618,7 @@ internal fun ApprovalsScreenContent(
             if (!state.unavailable) banners(state, actions, rows)
             when {
                 state.unavailable ->
-                    item {
-                        EmptyState(tr(Res.string.financesUnavailable), Res.drawable.ic_wallet_22) {
-                            ShifaSecondaryButton(tr(Res.string.retry), actions.load)
-                        }
-                    }
+                    item { FinancesUnavailable(actions.load) }
                 rows == null && error != null ->
                     item { ShifaLoadError(tr(error.text), actions.load, requestId = error.requestId) }
                 rows == null -> item { DataTableSkeleton(tr(Res.string.loading)) }
@@ -702,14 +693,7 @@ private fun LazyListScope.banners(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
                 val ref = state.alreadyPaidRef
-                Warning(
-                    if (ref == null) {
-                        tr(Res.string.financesAlreadyConfirmed)
-                    } else {
-                        tr(Res.string.financesAlreadyConfirmedRef, payRef(ref))
-                    },
-                    actions.dismissAlreadyPaid,
-                )
+                Warning(alreadyPaidText(ref), actions.dismissAlreadyPaid)
                 // A reference comes only when this clinic holds that payment, so History can open it.
                 ref?.let { ShifaLink(tr(Res.string.financesViewInHistory), { actions.openPayment(it) }) }
             }
@@ -859,15 +843,13 @@ private fun GroupHeader(group: ApprovalGroup) =
                 OVERDUE -> tr(Res.string.clinicFinanceInstallFilterOverdue)
                 "TODAY" -> tr(Res.string.today)
                 "TOMORROW" -> tr(Res.string.financesTomorrow)
-                else -> day(group.clinicDay)?.let { longDate(it) } ?: group.clinicDay.orEmpty()
+                else -> localDay(group.clinicDay)?.let { longDate(it) } ?: group.clinicDay.orEmpty()
             },
             style = ShifaTextStyles.panelTitle(),
             color = if (overdue) ShifaColors.Text.Error else ShifaColors.Text.Primary,
         )
         Text(meta(group.count, group.totals), style = ShifaTextStyles.metaSmall(), color = ShifaColors.Text.Secondary)
     }
-
-private fun day(text: String?): LocalDate? = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
 /** "09:00 – 09:30" in the clinic's zone; "—" without times. */
 private fun timeRange(
@@ -887,7 +869,7 @@ private fun timeRange(
 }
 
 @Composable
-private fun dayText(row: ApprovalRow): String = day(row.clinicDay)?.let { longDate(it) } ?: "—"
+private fun dayText(row: ApprovalRow): String = localDay(row.clinicDay)?.let { longDate(it) } ?: "—"
 
 /** The Payment cell's second line: why the visit waits, or why it can't be marked yet. */
 @Composable
@@ -934,28 +916,6 @@ private fun RowActions(
         )
     }
 }
-
-@Composable
-private fun cellText(
-    text: String,
-    bold: Boolean = false,
-) = Text(
-    text,
-    style = ShifaTextStyles.tableCell().let { if (bold) it.copy(fontWeight = FontWeight.Bold) else it },
-    color = ShifaColors.Text.Primary,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-)
-
-@Composable
-private fun small(text: String) =
-    Text(
-        text,
-        style = ShifaTextStyles.metaSmall(),
-        color = ShifaColors.Text.Tertiary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
 
 @Composable
 private fun GroupTable(

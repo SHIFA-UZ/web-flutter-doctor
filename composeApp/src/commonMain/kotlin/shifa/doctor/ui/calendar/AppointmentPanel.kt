@@ -104,8 +104,6 @@ import shifa.doctor.generated.resources.durationChanged
 import shifa.doctor.generated.resources.encouragePayment
 import shifa.doctor.generated.resources.failedToLoad
 import shifa.doctor.generated.resources.financesAddReceipt
-import shifa.doctor.generated.resources.financesAlreadyConfirmed
-import shifa.doctor.generated.resources.financesAlreadyConfirmedRef
 import shifa.doctor.generated.resources.financesApprovePayment
 import shifa.doctor.generated.resources.financesConfirmedNoRef
 import shifa.doctor.generated.resources.financesNoAccessBody
@@ -113,7 +111,6 @@ import shifa.doctor.generated.resources.financesNotCollected
 import shifa.doctor.generated.resources.financesNotCollectedDone
 import shifa.doctor.generated.resources.financesPaymentUnverified
 import shifa.doctor.generated.resources.financesReceiptAdded
-import shifa.doctor.generated.resources.financesReceiptFailed
 import shifa.doctor.generated.resources.financesReceiptHint
 import shifa.doctor.generated.resources.financesReceiptNotUploadedAppointment
 import shifa.doctor.generated.resources.financesServiceLabel
@@ -127,7 +124,6 @@ import shifa.doctor.generated.resources.moveTo
 import shifa.doctor.generated.resources.noShowMarked
 import shifa.doctor.generated.resources.noSlotsAvailable
 import shifa.doctor.generated.resources.noSummaryYet
-import shifa.doctor.generated.resources.offlineActionUnavailable
 import shifa.doctor.generated.resources.openSummary
 import shifa.doctor.generated.resources.other
 import shifa.doctor.generated.resources.pastAppointmentsCannotBeChanged
@@ -158,8 +154,10 @@ import shifa.doctor.ui.finances.ConfirmTarget
 import shifa.doctor.ui.finances.FinancesFocus
 import shifa.doctor.ui.finances.FinancesTarget
 import shifa.doctor.ui.finances.NotCollectedSheet
+import shifa.doctor.ui.finances.alreadyPaidText
+import shifa.doctor.ui.finances.attachReceiptTracked
 import shifa.doctor.ui.finances.moneyText
-import shifa.doctor.ui.finances.payRef
+import shifa.doctor.ui.finances.receiptFailedBanner
 import shifa.doctor.ui.finances.receiptProblem
 import shifa.doctor.ui.finances.toReceipt
 import shifa.doctor.ui.navigation.Notice
@@ -687,15 +685,7 @@ class AppointmentPanelViewModel(
         receiptProblem(file)?.let { problem -> return _state.update { it.copy(banner = CodeBanner(problem)) } }
         _state.update { it.copy(receiptBusy = true, banner = null) }
         viewModelScope.launch {
-            val result = finances.attachReceipt(clinicId, ref, file.toReceipt())
-            val e = result.exceptionOrNull()
-            tracker.track(
-                if (e == null) {
-                    FinancesEvents.ReceiptAttached(SOURCE)
-                } else {
-                    FinancesEvents.ReceiptAttachFailed(SOURCE, e.toFailureReason())
-                },
-            )
+            val e = finances.attachReceiptTracked(clinicId, ref, file.toReceipt(), tracker, SOURCE).exceptionOrNull()
             _state.update {
                 if (e == null) {
                     it.copy(
@@ -706,12 +696,7 @@ class AppointmentPanelViewModel(
                 } else {
                     it.copy(
                         receiptBusy = false,
-                        banner =
-                            if (e is ApiException.NetworkError) {
-                                CodeBanner(Res.string.offlineActionUnavailable)
-                            } else {
-                                CodeBanner(Res.string.financesReceiptFailed, requestId = e.requestId)
-                            },
+                        banner = receiptFailedBanner(e),
                         // A 403: this clinic no longer lets the user confirm; the clinics' answer decides again.
                         confirmClinicIds =
                             if (e is ApiException.Forbidden) it.confirmClinicIds - clinicId else it.confirmClinicIds,
@@ -1080,8 +1065,7 @@ private fun PaymentWarnings(
     }
     if (state.alreadyPaid) {
         ShifaBanner(
-            state.alreadyPaidRef?.let { tr(Res.string.financesAlreadyConfirmedRef, payRef(it)) }
-                ?: tr(Res.string.financesAlreadyConfirmed),
+            alreadyPaidText(state.alreadyPaidRef),
             Res.drawable.ic_alert_circle_16,
             ShifaBannerType.Warning,
             onClose = { actions.ui { it.copy(alreadyPaid = false, alreadyPaidRef = null) } },

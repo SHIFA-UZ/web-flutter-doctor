@@ -19,7 +19,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +60,6 @@ import shifa.doctor.generated.resources.clinicFinanceMonthAllTime
 import shifa.doctor.generated.resources.clinicTreatmentPlansPaymentStatus
 import shifa.doctor.generated.resources.doctor
 import shifa.doctor.generated.resources.financesAllChannels
-import shifa.doctor.generated.resources.financesAllDoctors
 import shifa.doctor.generated.resources.financesAtClinic
 import shifa.doctor.generated.resources.financesChannelLabel
 import shifa.doctor.generated.resources.financesColAppointment
@@ -86,7 +84,6 @@ import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.financesShowAllPayments
 import shifa.doctor.generated.resources.financesSortA11y
 import shifa.doctor.generated.resources.financesStatusPartlyRefunded
-import shifa.doctor.generated.resources.financesUnavailable
 import shifa.doctor.generated.resources.ic_wallet_22
 import shifa.doctor.generated.resources.loading
 import shifa.doctor.generated.resources.next
@@ -106,12 +103,10 @@ import shifa.doctor.ui.widgets.DataTable
 import shifa.doctor.ui.widgets.DataTableSkeleton
 import shifa.doctor.ui.widgets.EmptyState
 import shifa.doctor.ui.widgets.LocalWideLayout
-import shifa.doctor.ui.widgets.ShifaDropdown
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPager
 import shifa.doctor.ui.widgets.ShifaSearchField
-import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaTag
 import shifa.doctor.ui.widgets.StatusBadge
 import shifa.doctor.ui.widgets.TableColumn
@@ -429,7 +424,6 @@ internal fun HistoryTab(
         PaymentDetailSheet(
             clinic,
             ref,
-            "history",
             onClose = vm::close,
             onOpenAppointment = { p ->
                 p.appointmentId?.let { id ->
@@ -498,10 +492,7 @@ private fun Body(
     val rows = state.rows
     val error = state.error
     when {
-        state.unavailable ->
-            EmptyState(tr(Res.string.financesUnavailable), Res.drawable.ic_wallet_22) {
-                ShifaSecondaryButton(tr(Res.string.retry), actions.load)
-            }
+        state.unavailable -> FinancesUnavailable(actions.load)
         rows == null && error != null ->
             ShifaLoadError(tr(error.text), actions.load, requestId = error.requestId)
         rows == null -> DataTableSkeleton(tr(Res.string.loading))
@@ -538,25 +529,7 @@ private fun Filters(
     wide: Boolean,
 ) {
     // Which dropdown is open (one at a time).
-    var open by remember { mutableStateOf<Int?>(null) }
-
-    @Composable
-    fun <T> Choice(
-        n: Int,
-        label: String,
-        options: List<Pair<T, String>>,
-        value: T,
-        pick: (T) -> Unit,
-        modifier: Modifier,
-    ) = ShifaDropdown(
-        label,
-        options.map { it.second },
-        options.firstOrNull { it.first == value }?.second,
-        { pick(options[it].first) },
-        open == n,
-        { open = if (it) n else null },
-        modifier,
-    )
+    val open = remember { mutableStateOf<Int?>(null) }
 
     val search: @Composable (Modifier) -> Unit = {
         ShifaSearchField(state.query, actions.query, tr(Res.string.financesHistorySearchHint), it)
@@ -565,6 +538,7 @@ private fun Filters(
         listOf(
             {
                 Choice(
+                    open,
                     0,
                     tr(Res.string.financesChannelLabel),
                     listOf(
@@ -579,6 +553,7 @@ private fun Filters(
             },
             {
                 Choice(
+                    open,
                     1,
                     tr(Res.string.clinicTreatmentPlansPaymentStatus),
                     listOf(
@@ -594,10 +569,10 @@ private fun Filters(
             },
             {
                 Choice(
+                    open,
                     2,
                     tr(Res.string.doctor),
-                    listOf<Pair<Long?, String>>(null to tr(Res.string.financesAllDoctors)) +
-                        state.doctors.map { d -> d.id to historyCellText(d.name) },
+                    doctorChoices(state.doctors),
                     state.doctorId,
                     actions.doctor,
                     it,
@@ -605,6 +580,7 @@ private fun Filters(
             },
             {
                 Choice(
+                    open,
                     3,
                     tr(Res.string.financesPeriod),
                     listOf(
@@ -668,14 +644,14 @@ private fun Table(
         selected = { it.ref == state.focusRef },
     ) { row, column ->
         when (column) {
-            0 -> Cell(payRef(row.ref), bold = true)
+            0 -> cellText(payRef(row.ref), bold = true)
             1 ->
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S2)) {
-                    Cell(historyCellText(row.patientName), bold = true)
-                    Small(historyCellText(row.doctorName))
+                    cellText(historyCellText(row.patientName), bold = true)
+                    small(historyCellText(row.doctorName))
                 }
-            2 -> Cell(historyCellText(historyTimeText(row.appointmentStartAt, state.zone)))
-            3 -> Cell(historyCellText(row.serviceTitle))
+            2 -> cellText(historyCellText(historyTimeText(row.appointmentStartAt, state.zone)))
+            3 -> cellText(historyCellText(row.serviceTitle))
             // An amount wraps and is never cut (a narrow table at 768).
             4 ->
                 Text(
@@ -686,7 +662,7 @@ private fun Table(
             5 ->
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
                     ShifaTag(channelLabel(row.channel))
-                    Small(
+                    small(
                         tr(
                             Res.string.financesMethodOn,
                             methodLabel(row),
@@ -738,7 +714,7 @@ private fun Card(
             color = if (row.status == "REFUNDED") ShifaColors.Text.Secondary else ShifaColors.Text.Primary,
         )
     }
-    Small("${historyCellText(row.serviceTitle)} · ${historyCellText(historyTimeText(row.paidAt, state.zone))}")
+    small("${historyCellText(row.serviceTitle)} · ${historyCellText(historyTimeText(row.paidAt, state.zone))}")
     ShifaTag(channelLabel(row.channel))
 }
 
@@ -771,28 +747,6 @@ private fun Footer(
         tr(Res.string.next),
     )
 }
-
-@Composable
-private fun Cell(
-    text: String,
-    bold: Boolean = false,
-) = Text(
-    text,
-    style = ShifaTextStyles.tableCell().let { if (bold) it.copy(fontWeight = FontWeight.Bold) else it },
-    color = ShifaColors.Text.Primary,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-)
-
-@Composable
-private fun Small(text: String) =
-    Text(
-        text,
-        style = ShifaTextStyles.metaSmall(),
-        color = ShifaColors.Text.Tertiary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
 
 private const val ID_WEIGHT = 0.9f
 private const val PERSON_WEIGHT = 1.6f

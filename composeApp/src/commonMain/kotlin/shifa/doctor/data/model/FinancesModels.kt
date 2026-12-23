@@ -82,7 +82,6 @@ data class ConfirmedRow(
 /** One page of approvals as the repository returns it (not serializable). */
 class Approvals(
     val rows: List<ApprovalRow>,
-    val total: Long,
     val last: Boolean,
     val counts: ApprovalCounts,
     val count: Long,

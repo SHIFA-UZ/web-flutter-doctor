@@ -58,11 +58,9 @@ object Money {
     /**
      * A short amount for KPI tiles and chart axes, without the currency code: whole units below 1 000, then `150K`,
      * `1.2M`, `1.2B` (one decimal, dropped when it is 0). The letters are the same in every locale (the design's).
+     * One rule for every currency; the minor part is dropped.
      */
-    fun compact(
-        minor: Long,
-        @Suppress("UNUSED_PARAMETER") currency: String, // one rule for every currency; the minor part is dropped
-    ): String {
+    fun compact(minor: Long): String {
         val units = abs(minor / 100)
         val sign = if (minor < 0 && units > 0) MINUS.toString() else ""
         if (units < 1_000) return "$sign$units"

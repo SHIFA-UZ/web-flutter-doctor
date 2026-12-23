@@ -57,7 +57,6 @@ class FinancesRepositoryTest {
                     "GET clinics/3/finance/approvals?filter=TODAY&q=dil&doctorId=22&service=Cleaning&page=1&size=50",
                 )
             assertThat(a.rows.single().appointmentId).isEqualTo(202)
-            assertThat(a.total).isEqualTo(7L)
             assertThat(a.last).isFalse()
             assertThat(a.counts.overdue).isEqualTo(2L)
             assertThat(

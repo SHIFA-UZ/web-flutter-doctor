@@ -40,13 +40,13 @@ class MoneyTest {
 
     @Test
     fun `compact amounts are whole units, then K, M and B with one decimal, no code`() {
-        assertThat(Money.compact(0, "UZS")).isEqualTo("0")
-        assertThat(Money.compact(99_900, "UZS")).isEqualTo("999")
-        assertThat(Money.compact(15_000_000, "UZS")).isEqualTo("150K")
-        assertThat(Money.compact(120_000_000, "UZS")).isEqualTo("1.2M")
-        assertThat(Money.compact(99_995_000, "UZS")).isEqualTo("1M") // 999 950 rounds up to the next unit
-        assertThat(Money.compact(100_000_000_000, "UZS")).isEqualTo("1B")
-        assertThat(Money.compact(-15_000_000, "UZS")).isEqualTo("\u2212150K")
-        assertThat(Money.compact(250_050, "USD")).isEqualTo("2.5K")
+        assertThat(Money.compact(0)).isEqualTo("0")
+        assertThat(Money.compact(99_900)).isEqualTo("999")
+        assertThat(Money.compact(15_000_000)).isEqualTo("150K")
+        assertThat(Money.compact(120_000_000)).isEqualTo("1.2M")
+        assertThat(Money.compact(99_995_000)).isEqualTo("1M") // 999 950 rounds up to the next unit
+        assertThat(Money.compact(100_000_000_000)).isEqualTo("1B")
+        assertThat(Money.compact(-15_000_000)).isEqualTo("\u2212150K")
+        assertThat(Money.compact(250_050)).isEqualTo("2.5K")
     }
 }

@@ -33,7 +33,6 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import shifa.doctor.data.api.endpointMissing
 import shifa.doctor.data.api.requestId
-import shifa.doctor.data.api.toFailureReason
 import shifa.doctor.data.api.toUserMessage
 import shifa.doctor.data.finance.FinancesRepository
 import shifa.doctor.data.finance.financesRepository
@@ -43,7 +42,6 @@ import shifa.doctor.data.model.PaymentDetail
 import shifa.doctor.data.model.RefundRow
 import shifa.doctor.data.tracking.Tracker
 import shifa.doctor.data.tracking.Tracking
-import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.close
@@ -62,7 +60,6 @@ import shifa.doctor.generated.resources.financesPaymentNotFound
 import shifa.doctor.generated.resources.financesPaymentTitle
 import shifa.doctor.generated.resources.financesReceiptAdded
 import shifa.doctor.generated.resources.financesReceiptDownloadFailed
-import shifa.doctor.generated.resources.financesReceiptFailed
 import shifa.doctor.generated.resources.financesReceiptHint
 import shifa.doctor.generated.resources.financesReceiptSaved
 import shifa.doctor.generated.resources.financesRefundPayment
@@ -74,7 +71,6 @@ import shifa.doctor.generated.resources.financesRefunded
 import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.ic_download_16
 import shifa.doctor.generated.resources.ic_upload_16
-import shifa.doctor.generated.resources.offlineActionUnavailable
 import shifa.doctor.generated.resources.patient
 import shifa.doctor.generated.resources.patientIdLabel
 import shifa.doctor.generated.resources.paymentRefunded
@@ -97,9 +93,6 @@ import shifa.doctor.ui.widgets.ShifaTray
 import shifa.doctor.ui.widgets.StatusBadge
 import shifa.doctor.utils.DocumentKinds
 import shifa.doctor.utils.DocumentPickerResult
-import shifa.doctor.utils.PracticeClock
-import shifa.doctor.utils.displayDate
-import shifa.doctor.utils.displayTime
 import shifa.doctor.utils.rememberDocumentPickerLauncher
 import shifa.doctor.utils.rememberFileSaver
 import shifa.doctor.utils.safeFileName
@@ -237,23 +230,15 @@ class PaymentDetailViewModel(
         receiptProblem(file)?.let { problem -> return _state.update { it.copy(receiptError = problem) } }
         _state.update { it.copy(receiptBusy = true, receiptError = null, banner = null) }
         viewModelScope.launch {
-            repo.attachReceipt(clinic.clinicId, ref, file.toReceipt()).fold(
+            repo.attachReceiptTracked(clinic.clinicId, ref, file.toReceipt(), tracker, "detail").fold(
                 onSuccess = {
-                    tracker.track(FinancesEvents.ReceiptAttached("detail"))
                     val added = CodeBanner(Res.string.financesReceiptAdded, error = false)
                     _state.update { it.copy(receiptBusy = false, stale = true, banner = added) }
                     load()
                 },
                 onFailure = { e ->
-                    tracker.track(FinancesEvents.ReceiptAttachFailed("detail", e.toFailureReason()))
                     if (e.isForbidden) return@fold forbidden()
-                    val text =
-                        if (e is ApiException.NetworkError) {
-                            Res.string.offlineActionUnavailable
-                        } else {
-                            Res.string.financesReceiptFailed
-                        }
-                    _state.update { it.copy(receiptBusy = false, banner = CodeBanner(text, requestId = e.requestId)) }
+                    _state.update { it.copy(receiptBusy = false, banner = receiptFailedBanner(e)) }
                 },
             )
         }
@@ -292,12 +277,11 @@ class PaymentDetailViewModel(
     private val Throwable.isForbidden get() = (this as? ApiException)?.status == 403
 }
 
-/** One payment of History (DOC-7): facts, refunds, the receipt. [source]: the caller fires `payment_opened`. */
+/** One payment of History (DOC-7): facts, refunds, the receipt. The caller fires `payment_opened`. */
 @Composable
 internal fun PaymentDetailSheet(
     clinic: MyClinic,
     ref: String,
-    @Suppress("UNUSED_PARAMETER") source: String,
     onClose: () -> Unit,
     onOpenAppointment: (PaymentDetail) -> Unit,
     onForbidden: () -> Unit,
@@ -407,12 +391,12 @@ private fun Payment(
     )
     val patientId = p.patientId?.let { tr(Res.string.patientIdLabel, it) }
     Fact(tr(Res.string.patient), listOfNotNull(p.patientName, patientId).joinToString(" · "))
-    Fact(tr(Res.string.financesColAppointment), at(p.appointmentStartAt, zone))
+    Fact(tr(Res.string.financesColAppointment), historyTimeText(p.appointmentStartAt, zone))
     Fact(tr(Res.string.financesServiceLabel), p.serviceTitle)
     Fact(tr(Res.string.doctor), p.doctorName)
     paidWhere(p.channel)?.let { label ->
         val method = if (p.channel == "CLINIC") deskMethodLabel(p.clinicMethod) else p.providerName
-        Fact(tr(label), listOfNotNull(method?.ifBlank { null }, at(p.paidAt, zone)).joinToString(" · "))
+        Fact(tr(label), listOfNotNull(method?.ifBlank { null }, historyTimeText(p.paidAt, zone)).joinToString(" · "))
     }
     Fact(tr(Res.string.financesFactConfirmedBy), p.confirmedByName)
     Fact(tr(Res.string.financesFactReference), p.reference)
@@ -534,7 +518,7 @@ private fun refundLine(
             "FAILED" -> tr(Res.string.financesRefundStateFailed)
             else -> null
         }
-    return listOfNotNull(amount, at(r.createdAt, zone), r.byName, reason, route, status)
+    return listOfNotNull(amount, historyTimeText(r.createdAt, zone), r.byName, reason, route, status)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 }
@@ -544,15 +528,6 @@ private fun paidWhere(channel: String?): StringResource? =
         "APP" -> Res.string.financesPaidInApp
         "CLINIC" -> Res.string.financesPaidAtClinic
         else -> null
-    }
-
-/** "dd.MM.yyyy, HH:mm" in the clinic's [zone]; null when [iso] is no instant. */
-private fun at(
-    iso: String?,
-    zone: String?,
-): String? =
-    PracticeClock.parseInstant(iso)?.let { PracticeClock(zone).local(it) }?.let {
-        "${displayDate(it.date)}, ${displayTime(it.time)}"
     }
 
 private const val LABEL_WEIGHT = 0.6f

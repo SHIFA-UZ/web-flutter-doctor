@@ -91,7 +91,6 @@ class FinancesRepository(
             val rows = obj.list("content")?.rows(ApprovalRow.serializer(), "approvals") ?: throw unreadable()
             Approvals(
                 rows = rows,
-                total = obj.read("totalElements", Long.serializer()) ?: rows.size.toLong(),
                 last = obj.read("last", Boolean.serializer()) ?: true,
                 counts = obj.read("counts", ApprovalCounts.serializer()) ?: ApprovalCounts(),
                 count = obj.read("count", Long.serializer()) ?: 0,

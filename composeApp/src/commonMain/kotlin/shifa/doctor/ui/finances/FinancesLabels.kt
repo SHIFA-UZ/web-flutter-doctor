@@ -8,19 +8,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
+import shifa.doctor.data.api.requestId
+import shifa.doctor.data.api.toFailureReason
 import shifa.doctor.data.clinics.ClinicsRepository
 import shifa.doctor.data.documents.UploadFile
+import shifa.doctor.data.finance.FinancesRepository
+import shifa.doctor.data.model.ApiException
 import shifa.doctor.data.model.CurrencyTotal
 import shifa.doctor.data.model.FinanceOption
 import shifa.doctor.data.model.HistoryPayment
 import shifa.doctor.data.model.PaymentTotals
+import shifa.doctor.data.tracking.Tracker
+import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.clinicPaymentMethodCard
 import shifa.doctor.generated.resources.clinicPaymentMethodCash
+import shifa.doctor.generated.resources.financesAllDoctors
+import shifa.doctor.generated.resources.financesAlreadyConfirmed
+import shifa.doctor.generated.resources.financesAlreadyConfirmedRef
 import shifa.doctor.generated.resources.financesAtClinic
 import shifa.doctor.generated.resources.financesInApp
 import shifa.doctor.generated.resources.financesMethodBankTransfer
@@ -30,17 +43,25 @@ import shifa.doctor.generated.resources.financesReceiptTooLarge
 import shifa.doctor.generated.resources.financesReceiptWrongType
 import shifa.doctor.generated.resources.financesStatusPartlyRefunded
 import shifa.doctor.generated.resources.financesStatusRefundPending
+import shifa.doctor.generated.resources.financesUnavailable
 import shifa.doctor.generated.resources.ic_info_16
+import shifa.doctor.generated.resources.ic_wallet_22
 import shifa.doctor.generated.resources.ic_x_16
+import shifa.doctor.generated.resources.offlineActionUnavailable
 import shifa.doctor.generated.resources.paymentMethodCardTerminal
 import shifa.doctor.generated.resources.paymentPaid
 import shifa.doctor.generated.resources.paymentRefunded
+import shifa.doctor.generated.resources.retry
+import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaRadius
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaTextStyles
+import shifa.doctor.ui.widgets.EmptyState
+import shifa.doctor.ui.widgets.ShifaDropdown
 import shifa.doctor.ui.widgets.ShifaIconButton
 import shifa.doctor.ui.widgets.ShifaIconButtonVariant
+import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.StatusTone
 import shifa.doctor.utils.DocumentPickerResult
 import shifa.doctor.utils.Money
@@ -122,7 +143,7 @@ internal fun moneyText(
 internal fun compactText(
     minor: Long,
     currency: String?,
-): String = currency?.let { Money.compact(minor, it) + "\u00A0" + it } ?: "—"
+): String = currency?.let { Money.compact(minor) + "\u00A0" + it } ?: "—"
 
 private val RECEIPT_EXTENSIONS = setOf("pdf", "jpg", "jpeg", "png")
 private const val RECEIPT_MAX_BYTES = 10 * 1024 * 1024
@@ -179,3 +200,90 @@ internal suspend fun ClinicsRepository.doctorOptions(clinicId: Long): List<Finan
         .orEmpty()
         .mapNotNull { m -> m.doctorProfileId?.let { FinanceOption(it, m.displayName) } }
         .sortedBy { it.name.orEmpty().lowercase() }
+
+/** A table cell's one line, cut with an ellipsis; [bold] for a row's main value. */
+@Composable
+internal fun cellText(
+    text: String,
+    bold: Boolean = false,
+) = Text(
+    text,
+    style = ShifaTextStyles.tableCell().let { if (bold) it.copy(fontWeight = FontWeight.Bold) else it },
+    color = ShifaColors.Text.Primary,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+)
+
+/** A cell's small second line, cut with an ellipsis. */
+@Composable
+internal fun small(text: String) =
+    Text(
+        text,
+        style = ShifaTextStyles.metaSmall(),
+        color = ShifaColors.Text.Tertiary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+
+/** A filter dropdown of History and Insights; [open] holds which of the screen's dropdowns ([n]) is open. */
+@Composable
+internal fun <T> Choice(
+    open: MutableState<Int?>,
+    n: Int,
+    label: String,
+    options: List<Pair<T, String>>,
+    value: T,
+    pick: (T) -> Unit,
+    modifier: Modifier,
+) = ShifaDropdown(
+    label,
+    options.map { it.second },
+    options.firstOrNull { it.first == value }?.second,
+    { pick(options[it].first) },
+    open.value == n,
+    { open.value = if (it) n else null },
+    modifier,
+)
+
+/** The doctor filter's options: "All doctors" first, then the roster by name. */
+@Composable
+internal fun doctorChoices(doctors: List<FinanceOption>): List<Pair<Long?, String>> =
+    listOf<Pair<Long?, String>>(null to tr(Res.string.financesAllDoctors)) +
+        doctors.map { d -> d.id to historyCellText(d.name) }
+
+/** A `yyyy-MM-dd` day from the server; null when it is none. */
+internal fun localDay(text: String?): LocalDate? = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+/** The tab's state when Finances is unavailable for this clinic, with Retry. */
+@Composable
+internal fun FinancesUnavailable(onRetry: () -> Unit) =
+    EmptyState(tr(Res.string.financesUnavailable), Res.drawable.ic_wallet_22) {
+        ShifaSecondaryButton(tr(Res.string.retry), onRetry)
+    }
+
+/** "Already paid" with the existing payment's reference when the server named it. */
+@Composable
+internal fun alreadyPaidText(ref: String?): String =
+    ref?.let { tr(Res.string.financesAlreadyConfirmedRef, payRef(it)) } ?: tr(Res.string.financesAlreadyConfirmed)
+
+/** Uploads [file] as the receipt of payment [ref] and tracks the outcome under [source]. */
+internal suspend fun FinancesRepository.attachReceiptTracked(
+    clinicId: Long,
+    ref: String,
+    file: UploadFile,
+    tracker: Tracker,
+    source: String,
+): Result<Unit> =
+    attachReceipt(clinicId, ref, file).also { result ->
+        tracker.track(
+            result.exceptionOrNull()?.let { FinancesEvents.ReceiptAttachFailed(source, it.toFailureReason()) }
+                ?: FinancesEvents.ReceiptAttached(source),
+        )
+    }
+
+/** A failed receipt upload's banner: offline, or the upload failed (with the request id). */
+internal fun receiptFailedBanner(e: Throwable): CodeBanner =
+    CodeBanner(
+        if (e is ApiException.NetworkError) Res.string.offlineActionUnavailable else Res.string.financesReceiptFailed,
+        requestId = e.requestId,
+    )
