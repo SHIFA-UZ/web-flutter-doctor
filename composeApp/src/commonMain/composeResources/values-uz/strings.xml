@@ -1382,12 +1382,11 @@
     <string name="financesApprovalsNoMatchBody">Bu filtrlarga mos klinikadagi to'lovlar yo'q.</string>
     <string name="financesApprovalsNoMatchTitle">Hech narsa topilmadi</string>
     <string name="financesApprovalsSearchHint">Bemor, bemor ID si yoki xizmat</string>
-    <string name="financesApprovalsTruncated">Faqat dastlabki 2 000 ta qabul hisoblangan. Ro'yxatni filtrlar bilan qisqartiring.</string>
-    <string name="financesApprovePayment">To'lovni tasdiqlash</string>
+    <string name="financesApprovalsTruncated">Faqat dastlabki 2 000 ta qabul hisoblangan. Ro'yxatni filtrlar bilan qisqartiring.</string>
     <string name="financesAtClinic">Klinikada</string>
     <string name="financesBackToHome">Bosh sahifaga qaytish</string>
     <string name="financesBusiest">Eng band: %1$s, %2$s–%3$s</string>
-    <string name="financesChannelLabel">To'lov</string>
+    <string name="financesChannelLabel">Qayerda to'langan</string>
     <string name="financesChartByDoctor">Shifokorlar bo'yicha</string>
     <string name="financesChartByService">Xizmatlar bo'yicha</string>
     <string name="financesChartChannel">Ilovada yoki klinikada</string>
@@ -1397,10 +1396,11 @@
     <string name="financesClearHighlight">Belgilashni olib tashlash</string>
     <string name="financesColAction">Amal</string>
     <string name="financesColAppointment">Qabul</string>
-    <string name="financesColChannel">Ilovada / klinikada</string>
+    <string name="financesColChannel">Qayerda to'langan</string>
     <string name="financesColId">ID</string>
     <string name="financesColPayment">To'lov</string>
     <string name="financesColPrice">Narx</string>
+    <string name="financesConfirmAmount">%1$s tasdiqlash</string>
     <string name="financesConfirmFailed">To'lovni tasdiqlab bo'lmadi.</string>
     <string name="financesConfirmInfo">Qabul «To'lov tasdiqlangan» holatiga o'tadi va Tarixdagi shu to'lovga bog'lanadi.</string>
     <string name="financesConfirmTitle">To'lovni tasdiqlash</string>
@@ -1417,7 +1417,6 @@
     <string name="financesHeatMore">Ko'proq</string>
     <string name="financesHintTooEarly">Qabul kunidan boshlab to'langan deb belgilash mumkin</string>
     <string name="financesHintVisitEnded">Qabul tugadi · to'langan deb belgilanmagan</string>
-    <string name="financesHintVisitPassed">Qabul %1$s · to'langan deb belgilanmagan</string>
     <string name="financesHistoryEmptyBody">Boshqa so'rovni sinang yoki filtrlarni tozalang.</string>
     <string name="financesHistoryEmptyTitle">To'lovlar topilmadi</string>
     <string name="financesHistoryFocus">Qabuldan ochilgan %1$s to'lovi ko'rsatilmoqda.</string>
@@ -1429,7 +1428,6 @@
     <string name="financesKpiRefundNote">Qaytarilgan summalar dastlabki to'lov davrida hisobga olinadi, shuning uchun oldingi davrlar ko'rsatkichlari o'zgarishi mumkin.</string>
     <string name="financesKpiToApprove">Tasdiqlash kerak</string>
     <string name="financesKpiVsPrevious">oldingi davrga nisbatan</string>
-    <string name="financesMarkAsPaid">To'langan deb belgilash</string>
     <string name="financesMethodBankTransfer">Bank o'tkazmasi</string>
     <string name="financesMethodError">Bemor qanday to'laganini tanlang</string>
     <string name="financesMethodOn">%1$s · %2$s</string>

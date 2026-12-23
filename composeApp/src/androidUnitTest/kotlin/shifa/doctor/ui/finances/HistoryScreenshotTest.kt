@@ -25,7 +25,7 @@ class HistoryScreenshotTest {
     @Config(qualifiers = "ru-w1440dp-h960dp-mdpi")
     fun listWideRu() = captureRoboImage("screenshots/History_listWideRu.png") { HistoryListWidePreview() }
 
-    // 840: the table's room in a 1100 window beside the sidebar. The price and the headers stay whole.
+    // 840: the room in a 1100 window beside the sidebar. Below 1100 the rows are cards.
     @Test
     @Config(qualifiers = "w840dp-h960dp-mdpi")
     fun listMid() = captureRoboImage("screenshots/History_listMid.png") { HistoryListWidePreview() }

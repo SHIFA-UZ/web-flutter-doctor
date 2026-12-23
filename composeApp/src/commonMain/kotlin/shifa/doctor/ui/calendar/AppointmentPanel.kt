@@ -107,7 +107,7 @@ import shifa.doctor.generated.resources.durationChanged
 import shifa.doctor.generated.resources.encouragePayment
 import shifa.doctor.generated.resources.failedToLoad
 import shifa.doctor.generated.resources.financesAddReceipt
-import shifa.doctor.generated.resources.financesApprovePayment
+import shifa.doctor.generated.resources.financesConfirmTitle
 import shifa.doctor.generated.resources.financesConfirmedNoRef
 import shifa.doctor.generated.resources.financesNoAccessBody
 import shifa.doctor.generated.resources.financesNotCollected
@@ -1214,7 +1214,7 @@ private fun PaymentActions(
         }
     }
     if (state.canConfirm) {
-        ShifaSecondaryButton(tr(Res.string.financesApprovePayment), actions.approvePayment, Modifier.fillMaxWidth())
+        ShifaSecondaryButton(tr(Res.string.financesConfirmTitle), actions.approvePayment, Modifier.fillMaxWidth())
     }
     if (state.canMarkNotCollected) ShifaLink(tr(Res.string.financesNotCollected), actions.notCollected)
     if (state.toPayment) {

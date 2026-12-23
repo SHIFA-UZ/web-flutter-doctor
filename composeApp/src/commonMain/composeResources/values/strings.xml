@@ -1383,11 +1383,10 @@
     <string name="financesApprovalsNoMatchTitle">Nothing here</string>
     <string name="financesApprovalsSearchHint">Patient, patient ID or service</string>
     <string name="financesApprovalsTruncated">Only the first 2 000 visits are counted. Use the filters to narrow the list.</string>
-    <string name="financesApprovePayment">Approve payment</string>
     <string name="financesAtClinic">At the clinic</string>
     <string name="financesBackToHome">Back to Home</string>
     <string name="financesBusiest">Busiest: %1$s, %2$s–%3$s</string>
-    <string name="financesChannelLabel">Paid</string>
+    <string name="financesChannelLabel">Where paid</string>
     <string name="financesChartByDoctor">By doctor</string>
     <string name="financesChartByService">By service</string>
     <string name="financesChartChannel">In the app or at the clinic</string>
@@ -1397,10 +1396,11 @@
     <string name="financesClearHighlight">Clear highlight</string>
     <string name="financesColAction">Action</string>
     <string name="financesColAppointment">Appointment</string>
-    <string name="financesColChannel">In app / at the clinic</string>
+    <string name="financesColChannel">Where paid</string>
     <string name="financesColId">ID</string>
     <string name="financesColPayment">Payment</string>
     <string name="financesColPrice">Price</string>
+    <string name="financesConfirmAmount">Confirm %1$s</string>
     <string name="financesConfirmFailed">Couldn't confirm the payment.</string>
     <string name="financesConfirmInfo">The appointment changes to Payment confirmed and links to this payment in History.</string>
     <string name="financesConfirmTitle">Confirm payment</string>
@@ -1417,7 +1417,6 @@
     <string name="financesHeatMore">More</string>
     <string name="financesHintTooEarly">Can be marked as paid from the visit day</string>
     <string name="financesHintVisitEnded">Visit ended · not marked as paid</string>
-    <string name="financesHintVisitPassed">Visit on %1$s · not marked as paid</string>
     <string name="financesHistoryEmptyBody">Try another search or clear the filters.</string>
     <string name="financesHistoryEmptyTitle">No payments found</string>
     <string name="financesHistoryFocus">Showing payment %1$s, opened from an appointment.</string>
@@ -1429,7 +1428,6 @@
     <string name="financesKpiRefundNote">Refunds are counted in the period of the original payment, so earlier periods can change.</string>
     <string name="financesKpiToApprove">To approve</string>
     <string name="financesKpiVsPrevious">vs the previous period</string>
-    <string name="financesMarkAsPaid">Mark as paid</string>
     <string name="financesMethodBankTransfer">Bank transfer</string>
     <string name="financesMethodError">Choose how the patient paid</string>
     <string name="financesMethodOn">%1$s · %2$s</string>
@@ -1484,7 +1482,7 @@
     <string name="financesRefundFailed">Couldn't record the refund.</string>
     <string name="financesRefundFull">Full · %1$s</string>
     <string name="financesRefundInFull">Refund in full · %1$s</string>
-    <string name="financesRefundKept">Kept %1$s</string>
+    <string name="financesRefundKept">Left %1$s</string>
     <string name="financesRefundLeft">Can be refunded</string>
     <string name="financesRefundOwed">Refund owed</string>
     <string name="financesRefundPart">Refund %1$s</string>

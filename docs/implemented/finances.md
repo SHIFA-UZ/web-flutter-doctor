@@ -305,6 +305,36 @@ only as `amount_bucket`. Screens `finances`, `finances_insights`, `finances_appr
     chip (upcoming too) are two counts by the contract. The wide tables fit Russian at 1440; at 768–1100 (rail,
     sidebar) the one-line status badge and the two-line button can still be cut.
 
+## Owner decisions of 2026-12-24: lists and wording (FIN-D5a, the user's call)
+
+These replace what DOC-3, DOC-4 and DOC-6 above and the `DaFinance` board show.
+
+- **Cards below 1100.** Approvals and History draw their table only when their content area is at least 1100 wide
+  (`ShifaBreakpoint.Sidebar`, measured with `BoxWithConstraints`); narrower, the phone's cards, one column at full
+  width (there was no two-column card list). History's page size (12 / 8) and its sort follow the same switch: cards
+  have no headers, so they use the default order.
+- **One verb.** The Approvals row button, the appointment panel and the visit screen say "Confirm payment"
+  (`financesConfirmTitle`); `financesMarkAsPaid` and `financesApprovePayment` are gone. The hints and messages that say
+  "marked as paid" are unchanged.
+- **The confirm button names the amount**: "Confirm 300 000 UZS" (`financesConfirmAmount`) while the amount can be
+  sent; else "Confirm payment". It stays pressable then, as before: a press shows the field errors (the plan said
+  "disabled as today"; it never was). For now only on the phone's full-width button: the centred dialog (from 560)
+  halves its buttons and cuts a one-line label ("Подтвердить 300 000 …" could drop digits), so it says "Confirm
+  payment" until `ShifaDialogSheet` lets the confirm label take two lines (golden `ConfirmPayment_wideRu`).
+- **"View in History" is inside the success banner** after a confirm with a reference. That banner has no 4 s timer: it
+  stays until closed, the link is used or the next result replaces it. Plain success banners keep `SUCCESS_BANNER_MS`.
+  The kit banner has no action slot, so `HistoryLinkBanner` draws the same surface. Not in the design.
+- **History rows show refunds**: "−50 000 UZS" under the amount when `refundedMinor > 0` (cards and table); a refunded
+  row's amount is secondary. "Price" reads "Amount" (`clinicPaymentsColAmount`); the channel filter and column read
+  "Where paid".
+- **Approvals rows have no "Pay in clinic" badge**; a past visit's hint is "Visit ended · not marked as paid" (the row
+  shows the date); `financesHintVisitPassed` is gone.
+- **Wording.** en "Kept {amount}" → "Left {amount}"; `financesToApproveFoot` says "clinic payments" in en (ru and uz
+  already said "at the clinic"); the cap notice's "2 000" has a no-break space in ru and uz too.
+- Goldens recorded again: `Approvals_*` (8), `History_*` (10), `ConfirmPayment_sheet`, `_adjusted`, `_receipt`, new
+  `ConfirmPayment_wideRu`, `RefundOwed_history`, `RefundOwed_historyWide`, `Calendar_appointmentPanelPayInClinic`,
+  `Calendar_appointmentPanelNotCollected`, `Visit_approvePayment`. `ApprovalsBannerTest` pins the banner timer rule.
+
 ## Tests
 
 `FinancesRepositoryTest`, `FinancesModelsTest`, `FinancesLabelsTest`, `FinancesViewModelTest`,

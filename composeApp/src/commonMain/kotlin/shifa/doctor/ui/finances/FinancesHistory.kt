@@ -1,6 +1,7 @@
 package shifa.doctor.ui.finances
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +55,7 @@ import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.allStatuses
 import shifa.doctor.generated.resources.clearFilters
 import shifa.doctor.generated.resources.clinicFinanceLoadFailed
+import shifa.doctor.generated.resources.clinicPaymentsColAmount
 import shifa.doctor.generated.resources.clinicTreatmentPlansPaymentStatus
 import shifa.doctor.generated.resources.doctor
 import shifa.doctor.generated.resources.financesAllChannels
@@ -62,7 +64,6 @@ import shifa.doctor.generated.resources.financesChannelLabel
 import shifa.doctor.generated.resources.financesColAppointment
 import shifa.doctor.generated.resources.financesColChannel
 import shifa.doctor.generated.resources.financesColId
-import shifa.doctor.generated.resources.financesColPrice
 import shifa.doctor.generated.resources.financesHistoryEmptyBody
 import shifa.doctor.generated.resources.financesHistoryEmptyTitle
 import shifa.doctor.generated.resources.financesHistoryFocus
@@ -87,6 +88,7 @@ import shifa.doctor.generated.resources.previous
 import shifa.doctor.generated.resources.retry
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
+import shifa.doctor.ui.theme.ShifaBreakpoint
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
@@ -287,14 +289,14 @@ class HistoryViewModel(
         load()
     }
 
-    /** 12 rows when wide, 8 on a phone; the first call starts the first read, a change reads page 0. */
-    fun pageSize(wide: Boolean) {
-        val size = if (wide) WIDE_PAGE else PHONE_PAGE
+    /** 12 rows in the table, 8 as cards; the first call starts the first read, a change reads page 0. */
+    fun pageSize(table: Boolean) {
+        val size = if (table) WIDE_PAGE else PHONE_PAGE
         if (started && size == _state.value.pageSize) return
         started = true
-        // A phone has no column headers: it shows the default order. The old rows had another page size: not shown.
+        // Cards have no column headers: they show the default order. The old rows had another page size: not shown.
         _state.update {
-            it.copy(pageSize = size, page = 0, shownPage = 0, rows = null, sort = if (wide) it.sort else NEWEST_FIRST)
+            it.copy(pageSize = size, page = 0, shownPage = 0, rows = null, sort = if (table) it.sort else NEWEST_FIRST)
         }
         load()
     }
@@ -393,12 +395,10 @@ internal fun HistoryTab(
     // One view model per clinic: coming back to the tab keeps the page; a new link refocuses it.
     val vm = viewModel(key = "finances-history-${clinic.clinicId}") { HistoryViewModel(clinic, focusRef) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val wide = LocalWideLayout.current
     LaunchedEffect(vm, focusRef) {
         vm.focus(focusRef)
         if (focusRef != null) host.focusTaken(focusRef)
     }
-    LaunchedEffect(vm, wide) { vm.pageSize(wide) }
     LaunchedEffect(state.forbidden) { if (state.forbidden) host.noAccess() }
     HistoryScreenContent(
         state,
@@ -413,6 +413,7 @@ internal fun HistoryTab(
             page = vm::page,
             clearFilters = vm::clearFilters,
             showAll = vm::showAll,
+            pageSize = vm::pageSize,
             // No payment (and its refund step) opens while a visit is looked up: the panel would drop it mid-send.
             open = { if (opening == null) vm.open(it) },
         ),
@@ -445,9 +446,10 @@ class HistoryActions(
     val clearFilters: () -> Unit = {},
     val showAll: () -> Unit = {},
     val open: (String) -> Unit = {},
+    val pageSize: (table: Boolean) -> Unit = {}, // the layout's page size; the first call starts the first read
 )
 
-/** Stateless: the filters, the focus note, then the table (wide) or the cards (phone) with the pager, or a state. */
+/** Stateless: the filters, the focus note, then the table (from 1100 wide) or the cards with the pager, or a state. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HistoryScreenContent(
@@ -466,28 +468,34 @@ internal fun HistoryScreenContent(
             scroll.scrollTo(0)
         }
     }
-    PullToRefreshBox(state.loading && state.rows != null, actions.load, Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(scroll)
-                .padding(bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120),
-            verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
-        ) {
-            Filters(state, actions, wide)
-            state.focusRef?.let { ref ->
-                Column {
-                    InfoNote(tr(Res.string.financesHistoryFocus, payRef(ref)))
-                    ShifaLink(tr(Res.string.financesShowAllPayments), actions.showAll)
+    // The table needs 1100 of content width; below it the phone's cards.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val table = maxWidth >= ShifaBreakpoint.Sidebar
+        // Keyed on the callback too: another clinic's view model (another `vm::pageSize`) needs its first read.
+        LaunchedEffect(table, actions.pageSize) { actions.pageSize(table) }
+        PullToRefreshBox(state.loading && state.rows != null, actions.load, Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    .padding(bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120),
+                verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
+            ) {
+                Filters(state, actions, wide)
+                state.focusRef?.let { ref ->
+                    Column {
+                        InfoNote(tr(Res.string.financesHistoryFocus, payRef(ref)))
+                        ShifaLink(tr(Res.string.financesShowAllPayments), actions.showAll)
+                    }
                 }
-            }
-            if (state.rows != null && !state.unavailable) {
-                codeBanner(state.error)?.let {
-                    it()
-                    ShifaLink(tr(Res.string.retry), actions.load)
+                if (state.rows != null && !state.unavailable) {
+                    codeBanner(state.error)?.let {
+                        it()
+                        ShifaLink(tr(Res.string.retry), actions.load)
+                    }
                 }
+                Body(state, actions, wide, table, opening)
             }
-            Body(state, actions, wide, opening)
         }
     }
 }
@@ -497,6 +505,7 @@ private fun Body(
     state: HistoryUiState,
     actions: HistoryActions,
     wide: Boolean,
+    table: Boolean,
     opening: Long?,
 ) {
     val rows = state.rows
@@ -519,7 +528,7 @@ private fun Body(
                 body = tr(Res.string.financesHistoryNoneBody),
             )
         else -> {
-            if (wide) {
+            if (table) {
                 Table(state, rows, actions, opening)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S8)) {
@@ -634,7 +643,7 @@ private fun Table(
             Triple(Res.string.patient, PERSON_WEIGHT, "patient"),
             Triple(Res.string.financesColAppointment, WHEN_WEIGHT, "appointment"),
             Triple(Res.string.financesServiceLabel, SERVICE_WEIGHT, "service"),
-            Triple(Res.string.financesColPrice, PRICE_WEIGHT, "amount"),
+            Triple(Res.string.clinicPaymentsColAmount, PRICE_WEIGHT, "amount"),
             Triple(Res.string.financesColChannel, CHANNEL_WEIGHT, "channel"),
             Triple(Res.string.clinicTreatmentPlansPaymentStatus, STATUS_WEIGHT, "status"),
         ).map { (title, weight, key) ->
@@ -660,13 +669,16 @@ private fun Table(
             3 -> cellText(historyCellText(row.serviceTitle), wrap = true)
             // One line: an amount never breaks inside itself (its column is sized for it).
             4 ->
-                Text(
-                    moneyText(row.amountMinor, row.currency),
-                    style = ShifaTextStyles.tableCell(),
-                    color = if (row.status == "REFUNDED") ShifaColors.Text.Secondary else ShifaColors.Text.Primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S2)) {
+                    Text(
+                        moneyText(row.amountMinor, row.currency),
+                        style = ShifaTextStyles.tableCell(),
+                        color = amountColor(row),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    RefundedLine(row)
+                }
             5 ->
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
                     ShifaTag(channelLabel(row.channel))
@@ -725,11 +737,14 @@ private fun Card(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            moneyText(row.amountMinor, row.currency),
-            style = ShifaTextStyles.panelTitle(),
-            color = if (row.status == "REFUNDED") ShifaColors.Text.Secondary else ShifaColors.Text.Primary,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                moneyText(row.amountMinor, row.currency),
+                style = ShifaTextStyles.panelTitle(),
+                color = amountColor(row),
+            )
+            RefundedLine(row)
+        }
     }
     small("${historyCellText(row.serviceTitle)} · ${historyCellText(historyTimeText(row.paidAt, state.zone))}")
     // Beside the channel, not the status: two badges there would push the reference off a 320 wide phone.
@@ -737,6 +752,21 @@ private fun Card(
         ShifaTag(channelLabel(row.channel))
         if (row.refundDue) RefundOwedBadge()
     }
+}
+
+private fun amountColor(row: HistoryPayment) =
+    if (row.status == "REFUNDED") ShifaColors.Text.Secondary else ShifaColors.Text.Primary
+
+/** "−50 000 UZS" under the amount, as the refund summary writes it, when anything was refunded. */
+@Composable
+private fun RefundedLine(row: HistoryPayment) {
+    if (row.refundedMinor <= 0) return
+    Text(
+        moneyText(-row.refundedMinor, row.currency),
+        style = ShifaTextStyles.metaSmall(),
+        color = ShifaColors.Text.Secondary,
+        maxLines = 1,
+    )
 }
 
 /** The server's range, count and per-currency sums (whole filtered set), and its page count. */

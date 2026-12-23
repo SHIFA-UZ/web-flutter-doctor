@@ -61,6 +61,7 @@ import shifa.doctor.generated.resources.close
 import shifa.doctor.generated.resources.financesAlreadyConfirmed
 import shifa.doctor.generated.resources.financesAmountError
 import shifa.doctor.generated.resources.financesAmountPaid
+import shifa.doctor.generated.resources.financesConfirmAmount
 import shifa.doctor.generated.resources.financesConfirmFailed
 import shifa.doctor.generated.resources.financesConfirmInfo
 import shifa.doctor.generated.resources.financesConfirmTitle
@@ -98,6 +99,7 @@ import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
+import shifa.doctor.ui.widgets.LocalSheetDocked
 import shifa.doctor.ui.widgets.ShifaChip
 import shifa.doctor.ui.widgets.ShifaDialogSheet
 import shifa.doctor.ui.widgets.ShifaDocumentCard
@@ -577,7 +579,15 @@ internal fun ConfirmPaymentContent(
     LaunchedEffect(state.tries, state.noteNeeded) { if (state.tried) firstError?.let { inView(it) } }
     ShifaDialogSheet(
         tr(Res.string.financesConfirmTitle),
-        tr(if (state.unsure) Res.string.retry else Res.string.financesConfirmTitle),
+        when {
+            state.unsure -> tr(Res.string.retry)
+            // "Confirm 300 000 UZS" while the amount can be sent. ponytail: only on the phone's full-width button: the
+            // centred dialog halves its buttons and cuts a one-line label, which could drop digits. Name it there too
+            // once ShifaDialogSheet passes a two-line label through (`confirmMaxLines`).
+            state.amountIssue == null && LocalSheetDocked.current ->
+                tr(Res.string.financesConfirmAmount, Money.format(state.amountMinor ?: 0, t.currency))
+            else -> tr(Res.string.financesConfirmTitle)
+        },
         actions.confirm,
         body = visitLine(t),
         cancelText = tr(if (state.unsure) Res.string.close else Res.string.cancel),

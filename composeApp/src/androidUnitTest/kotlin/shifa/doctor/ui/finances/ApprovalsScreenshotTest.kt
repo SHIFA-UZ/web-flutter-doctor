@@ -20,13 +20,12 @@ class ApprovalsScreenshotTest {
     @Config(qualifiers = "w1440dp-h960dp-mdpi")
     fun listWide() = captureRoboImage("screenshots/Approvals_listWide.png") { ApprovalsListWidePreview() }
 
-    // Russian is the longest language: "Отметить как оплаченный" and the long dates must fit the wide table.
+    // Russian is the longest language: "Подтвердить оплату" and the long dates must fit the wide table.
     @Test
     @Config(qualifiers = "ru-w1440dp-h960dp-mdpi")
     fun listWideRu() = captureRoboImage("screenshots/Approvals_listWideRu.png") { ApprovalsListWidePreview() }
 
-    // 840: the table's room in a 1100 window beside the sidebar (or a 900 one beside the rail). The price and the
-    // headers stay whole; the button breaks only between words.
+    // 840: the room in a 1100 window beside the sidebar (or a 900 one beside the rail). Below 1100 the rows are cards.
     @Test
     @Config(qualifiers = "ru-w840dp-h960dp-mdpi")
     fun listMidRu() = captureRoboImage("screenshots/Approvals_listMidRu.png") { ApprovalsListWidePreview() }

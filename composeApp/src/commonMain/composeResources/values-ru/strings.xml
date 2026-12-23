@@ -1382,12 +1382,11 @@
     <string name="financesApprovalsNoMatchBody">Нет оплат в клинике по этим фильтрам.</string>
     <string name="financesApprovalsNoMatchTitle">Ничего не найдено</string>
     <string name="financesApprovalsSearchHint">Пациент, ID пациента или услуга</string>
-    <string name="financesApprovalsTruncated">Учтены только первые 2 000 приёмов. Сузьте список фильтрами.</string>
-    <string name="financesApprovePayment">Подтвердить оплату</string>
+    <string name="financesApprovalsTruncated">Учтены только первые 2 000 приёмов. Сузьте список фильтрами.</string>
     <string name="financesAtClinic">В клинике</string>
     <string name="financesBackToHome">Вернуться на главную</string>
     <string name="financesBusiest">Пик: %1$s, %2$s–%3$s</string>
-    <string name="financesChannelLabel">Оплата</string>
+    <string name="financesChannelLabel">Где оплачено</string>
     <string name="financesChartByDoctor">По врачам</string>
     <string name="financesChartByService">По услугам</string>
     <string name="financesChartChannel">В приложении или в клинике</string>
@@ -1397,10 +1396,11 @@
     <string name="financesClearHighlight">Снять выделение</string>
     <string name="financesColAction">Действие</string>
     <string name="financesColAppointment">Приём</string>
-    <string name="financesColChannel">В приложении / в клинике</string>
+    <string name="financesColChannel">Где оплачено</string>
     <string name="financesColId">ID</string>
     <string name="financesColPayment">Оплата</string>
     <string name="financesColPrice">Цена</string>
+    <string name="financesConfirmAmount">Подтвердить %1$s</string>
     <string name="financesConfirmFailed">Не удалось подтвердить оплату.</string>
     <string name="financesConfirmInfo">Приём получит статус «Оплата подтверждена» и ссылку на эту оплату в истории.</string>
     <string name="financesConfirmTitle">Подтвердить оплату</string>
@@ -1417,7 +1417,6 @@
     <string name="financesHeatMore">Больше</string>
     <string name="financesHintTooEarly">Можно отметить как оплаченный начиная с дня приёма</string>
     <string name="financesHintVisitEnded">Приём завершён · не отмечен как оплаченный</string>
-    <string name="financesHintVisitPassed">Приём %1$s · не отмечен как оплаченный</string>
     <string name="financesHistoryEmptyBody">Измените запрос или сбросьте фильтры.</string>
     <string name="financesHistoryEmptyTitle">Оплаты не найдены</string>
     <string name="financesHistoryFocus">Показана оплата %1$s, открытая из приёма.</string>
@@ -1429,7 +1428,6 @@
     <string name="financesKpiRefundNote">Возвраты учитываются в периоде исходной оплаты, поэтому данные прошлых периодов могут меняться.</string>
     <string name="financesKpiToApprove">На подтверждение</string>
     <string name="financesKpiVsPrevious">к прошлому периоду</string>
-    <string name="financesMarkAsPaid">Отметить как оплаченный</string>
     <string name="financesMethodBankTransfer">Банковский перевод</string>
     <string name="financesMethodError">Выберите, как заплатил пациент</string>
     <string name="financesMethodOn">%1$s · %2$s</string>

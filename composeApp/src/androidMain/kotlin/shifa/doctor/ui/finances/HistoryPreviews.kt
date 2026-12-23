@@ -23,6 +23,16 @@ import shifa.doctor.ui.widgets.TableSort
 // The History tab (DOC-6) on its own, inside the page's padding. Times are in Tashkent.
 private val doctors = listOf(FinanceOption(3, "Bobur Aliyev"), FinanceOption(4, "Nodira Karimova"))
 
+// A partial refund gives back 50 000 UZS, as the focus preview's totals say.
+private fun refunded(
+    status: String,
+    amount: Long,
+) = when (status) {
+    "REFUNDED" -> amount
+    "PARTIALLY_REFUNDED" -> 5_000_000L
+    else -> 0L
+}
+
 private fun row(
     n: Long,
     channel: String = "CLINIC",
@@ -37,8 +47,8 @@ private fun row(
     channel = channel,
     status = status,
     amountMinor = amount,
-    refundedMinor = if (status == "REFUNDED") amount else 0,
-    collectedMinor = if (status == "REFUNDED") 0 else amount,
+    refundedMinor = refunded(status, amount),
+    collectedMinor = amount - refunded(status, amount),
     currency = currency,
     paidAt = "2026-12-20T09:14:03Z",
     providerName = if (channel == "APP") "Click" else null,

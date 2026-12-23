@@ -11,7 +11,7 @@ import shifa.doctor.data.profile.profileRepository
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.financesAlreadyConfirmed
 import shifa.doctor.generated.resources.financesAlreadyConfirmedRef
-import shifa.doctor.generated.resources.financesApprovePayment
+import shifa.doctor.generated.resources.financesConfirmTitle
 import shifa.doctor.generated.resources.financesConfirmedNoRef
 import shifa.doctor.generated.resources.financesNoAccessBody
 import shifa.doctor.generated.resources.financesPaymentUnverified
@@ -138,7 +138,7 @@ internal fun ApprovePaymentButton(
             ShifaLink(tr(Res.string.retry), actions.verifyPayment, enabled = !state.verifyingPayment)
         }
     } else if (visitConfirmTarget(state.visit, zone = null) != null) {
-        ShifaSecondaryButton(tr(Res.string.financesApprovePayment), actions.approvePayment, Modifier.fillMaxWidth())
+        ShifaSecondaryButton(tr(Res.string.financesConfirmTitle), actions.approvePayment, Modifier.fillMaxWidth())
     }
 }
 

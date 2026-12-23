@@ -31,6 +31,12 @@ class ConfirmPaymentScreenshotTest {
     @Config(qualifiers = "w1440dp-h960dp-mdpi")
     fun wide() = captureRoboImage("screenshots/ConfirmPayment_wide.png") { ConfirmPaymentWidePreview() }
 
+    // Russian in the centred dialog's half-width button: "Подтвердить оплату" fits; the amount waits for a two-line
+    // label (ShifaDialogSheet).
+    @Test
+    @Config(qualifiers = "ru-w1440dp-h960dp-mdpi")
+    fun wideRu() = captureRoboImage("screenshots/ConfirmPayment_wideRu.png") { ConfirmPaymentWidePreview() }
+
     @Test
     fun notCollected() = captureRoboImage("screenshots/NotCollected_sheet.png") { NotCollectedSheetPreview() }
 }

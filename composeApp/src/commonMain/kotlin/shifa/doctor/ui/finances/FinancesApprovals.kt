@@ -1,10 +1,12 @@
 package shifa.doctor.ui.finances
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
 import shifa.doctor.data.api.endpointMissing
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toUserMessage
@@ -72,6 +77,7 @@ import shifa.doctor.generated.resources.clearFilters
 import shifa.doctor.generated.resources.clinicFinanceInstallFilterOverdue
 import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.clinicFinanceLoadMore
+import shifa.doctor.generated.resources.dismiss
 import shifa.doctor.generated.resources.doctor
 import shifa.doctor.generated.resources.financesAllDoctors
 import shifa.doctor.generated.resources.financesAllServices
@@ -88,6 +94,7 @@ import shifa.doctor.generated.resources.financesColAction
 import shifa.doctor.generated.resources.financesColAppointment
 import shifa.doctor.generated.resources.financesColPayment
 import shifa.doctor.generated.resources.financesColPrice
+import shifa.doctor.generated.resources.financesConfirmTitle
 import shifa.doctor.generated.resources.financesConfirmed
 import shifa.doctor.generated.resources.financesConfirmedNoRef
 import shifa.doctor.generated.resources.financesConfirmedRow
@@ -96,8 +103,6 @@ import shifa.doctor.generated.resources.financesDoctorToApprove
 import shifa.doctor.generated.resources.financesGroupMeta
 import shifa.doctor.generated.resources.financesHintTooEarly
 import shifa.doctor.generated.resources.financesHintVisitEnded
-import shifa.doctor.generated.resources.financesHintVisitPassed
-import shifa.doctor.generated.resources.financesMarkAsPaid
 import shifa.doctor.generated.resources.financesNotCollected
 import shifa.doctor.generated.resources.financesNotCollectedDone
 import shifa.doctor.generated.resources.financesPaymentConfirmedRef
@@ -106,19 +111,21 @@ import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.financesTomorrow
 import shifa.doctor.generated.resources.financesViewInHistory
 import shifa.doctor.generated.resources.ic_alert_circle_16
+import shifa.doctor.generated.resources.ic_check_circle_16
 import shifa.doctor.generated.resources.ic_more_v_16
 import shifa.doctor.generated.resources.ic_wallet_22
+import shifa.doctor.generated.resources.ic_x_16
 import shifa.doctor.generated.resources.loading
 import shifa.doctor.generated.resources.moreActions
 import shifa.doctor.generated.resources.patient
 import shifa.doctor.generated.resources.retry
-import shifa.doctor.generated.resources.servicePaymentInClinic
 import shifa.doctor.generated.resources.today
 import shifa.doctor.generated.resources.upcoming
 import shifa.doctor.ui.calendar.longDate
 import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
+import shifa.doctor.ui.theme.ShifaBreakpoint
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaRadius
 import shifa.doctor.ui.theme.ShifaSize
@@ -157,7 +164,7 @@ import shifa.doctor.utils.displayTimeRange
 import shifa.doctor.utils.tr
 import shifa.doctor.utils.trPlural
 
-// The Approvals tab (DOC-3, exec/doctor-app.md section 4.4): visits paid at the clinic that wait for "Mark as paid".
+// The Approvals tab (DOC-3, exec/doctor-app.md section 4.4): visits paid at the clinic that wait for "Confirm payment".
 // Every count, sum, group, bucket and `canConfirm` comes from the server; the app adds nothing up.
 
 enum class ApprovalFilter(
@@ -633,7 +640,7 @@ internal fun ApprovalsTab(
     }
 }
 
-/** Stateless: filters, banners and notes, then the groups (a table each when wide, cards on a phone). */
+/** Stateless: filters, banners and notes, then the groups (a table each from 1100 wide, else cards). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ApprovalsScreenContent(
@@ -645,7 +652,8 @@ internal fun ApprovalsScreenContent(
     val rows = state.rows
     val error = state.error
     // A result (paid, already paid, receipt not uploaded, a failed read) shows at the top of a list that may be
-    // scrolled far down (row 20's "Mark as paid"): back to it, as the clinic workspace does. A tab re-tap goes up too.
+    // scrolled far down (row 20's "Confirm payment"): back to it, as the clinic workspace does. A tab re-tap goes up
+    // too.
     val list = rememberRootListState()
     val topError = error?.takeIf { !state.moreFailed }
     LaunchedEffect(state.success, state.alreadyPaid, state.receiptWarning, topError) {
@@ -653,54 +661,58 @@ internal fun ApprovalsScreenContent(
             list.animateScrollToItem(0)
         }
     }
-    PullToRefreshBox(rows != null && state.loading, actions.load, Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = list,
-            contentPadding =
-                PaddingValues(
-                    top = ShifaSize.S4,
-                    bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120,
-                ),
-            verticalArrangement = Arrangement.spacedBy(ShifaSize.S12),
-        ) {
-            item { Filters(state, actions, wide) }
-            if (!state.unavailable) banners(state, actions, rows)
-            when {
-                state.unavailable ->
-                    item { FinancesUnavailable(actions.load) }
-                rows == null && error != null ->
-                    item { ShifaLoadError(tr(error.text), actions.load, requestId = error.requestId) }
-                rows == null -> item { DataTableSkeleton(tr(Res.string.loading)) }
-                rows.isEmpty() -> item { Empty(state, actions) }
-                else -> {
-                    // Keyed, so a row confirmed above the thumb leaves without its neighbours taking its place.
-                    groupRows(state.groups, rows).forEach { (group, inGroup) ->
-                        item(key = "group-${group.bucket}-${group.clinicDay}") { GroupHeader(group) }
-                        if (wide) {
-                            item(key = "table-${group.bucket}-${group.clinicDay}") {
-                                GroupTable(inGroup, state, actions, opening)
+    // The table needs 1100 of content width; below it the phone's cards (at 840 the action was cut).
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val table = maxWidth >= ShifaBreakpoint.Sidebar
+        PullToRefreshBox(rows != null && state.loading, actions.load, Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = list,
+                contentPadding =
+                    PaddingValues(
+                        top = ShifaSize.S4,
+                        bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(ShifaSize.S12),
+            ) {
+                item { Filters(state, actions, wide) }
+                if (!state.unavailable) banners(state, actions, rows)
+                when {
+                    state.unavailable ->
+                        item { FinancesUnavailable(actions.load) }
+                    rows == null && error != null ->
+                        item { ShifaLoadError(tr(error.text), actions.load, requestId = error.requestId) }
+                    rows == null -> item { DataTableSkeleton(tr(Res.string.loading)) }
+                    rows.isEmpty() -> item { Empty(state, actions) }
+                    else -> {
+                        // Keyed, so a row confirmed above the thumb leaves without its neighbours taking its place.
+                        groupRows(state.groups, rows).forEach { (group, inGroup) ->
+                            item(key = "group-${group.bucket}-${group.clinicDay}") { GroupHeader(group) }
+                            if (table) {
+                                item(key = "table-${group.bucket}-${group.clinicDay}") {
+                                    GroupTable(inGroup, state, actions, opening)
+                                }
+                            } else {
+                                items(inGroup, key = { it.appointmentId }) { RowCard(it, state, actions, opening) }
                             }
-                        } else {
-                            items(inGroup, key = { it.appointmentId }) { RowCard(it, state, actions, opening) }
                         }
-                    }
-                    // A failed "Load more" keeps its error and the button (its retry) here, at the end.
-                    if (state.moreFailed) item { codeBanner(state.error)?.invoke() }
-                    if (!state.last && (state.error == null || state.moreFailed)) {
-                        item {
-                            ShifaSecondaryButton(
-                                tr(Res.string.clinicFinanceLoadMore),
-                                actions.more,
-                                Modifier.fillMaxWidth(),
-                                enabled = !state.loading,
-                                loading = state.loadingMore,
-                            )
+                        // A failed "Load more" keeps its error and the button (its retry) here, at the end.
+                        if (state.moreFailed) item { codeBanner(state.error)?.invoke() }
+                        if (!state.last && (state.error == null || state.moreFailed)) {
+                            item {
+                                ShifaSecondaryButton(
+                                    tr(Res.string.clinicFinanceLoadMore),
+                                    actions.more,
+                                    Modifier.fillMaxWidth(),
+                                    enabled = !state.loading,
+                                    loading = state.loadingMore,
+                                )
+                            }
                         }
                     }
                 }
+                if (state.confirmedToday.isNotEmpty() && !state.unavailable) item { ConfirmedToday(state, actions) }
             }
-            if (state.confirmedToday.isNotEmpty() && !state.unavailable) item { ConfirmedToday(state, actions) }
         }
     }
     state.menuFor?.let { id ->
@@ -732,11 +744,13 @@ private fun LazyListScope.banners(
     }
     state.success?.let { s ->
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
+            val ref = state.successRef
+            if (ref == null) {
                 codeBanner(s, actions.dismissSuccess)?.invoke()
-                state.successRef?.let {
-                        ref ->
-                    ShifaLink(tr(Res.string.financesViewInHistory), { actions.openPayment(ref) })
+            } else {
+                HistoryLinkBanner(tr(s.text, *s.args.toTypedArray()), actions.dismissSuccess) {
+                    actions.dismissSuccess()
+                    actions.openPayment(ref)
                 }
             }
         }
@@ -778,6 +792,34 @@ private fun LazyListScope.banners(
             )
         }
     }
+}
+
+/**
+ * The confirm's success with "View in History" as its action. It has no 4 s timer (the list would jump under the
+ * pointer): it stays until closed, the link is used, or the next result replaces it.
+ * ponytail: ShifaBanner's surface drawn here, as the kit banner has no action slot; use the slot once it has one.
+ */
+@Composable
+private fun HistoryLinkBanner(
+    text: String,
+    onClose: () -> Unit,
+    onLink: () -> Unit,
+) = Row(
+    Modifier
+        .fillMaxWidth()
+        .clip(ShifaRadius.ControlMd)
+        .background(ShifaBannerType.Success.bg)
+        .border(ShifaSize.S2, ShifaBannerType.Success.border, ShifaRadius.ControlMd)
+        .padding(ShifaSpacing.Inset.Sm),
+    horizontalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Sm),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(painterResource(Res.drawable.ic_check_circle_16), null, tint = ShifaBannerType.Success.tint)
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = ShifaColors.Text.Primary)
+        ShifaLink(tr(Res.string.financesViewInHistory), onLink)
+    }
+    ShifaIconButton(Res.drawable.ic_x_16, tr(Res.string.dismiss), onClose, variant = ShifaIconButtonVariant.Ghost)
 }
 
 @Composable
@@ -928,22 +970,20 @@ private fun timeRange(
 // The confirm sheet's date form (23.12.2026): one form along the flow.
 private fun dayText(row: ApprovalRow): String = localDay(row.clinicDay)?.let { displayDate(it) } ?: "—"
 
-/** The Payment cell's second line: why the visit waits, or why it can't be marked yet. */
+/**
+ * The Payment cell: why the visit waits, or why it can't be confirmed yet. No "Pay in clinic" badge (every row is), and
+ * a past visit's hint names no date (the row shows it).
+ */
 @Composable
-private fun hint(row: ApprovalRow): String? =
-    when {
-        !row.canConfirm -> tr(Res.string.financesHintTooEarly)
-        row.hint == "VISIT_PASSED" -> tr(Res.string.financesHintVisitPassed, dayText(row))
-        row.hint == "VISIT_ENDED" -> tr(Res.string.financesHintVisitEnded)
-        else -> null
-    }
-
-@Composable
-private fun PaymentCell(row: ApprovalRow) =
-    Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
-        StatusBadge(tr(Res.string.servicePaymentInClinic), tone = StatusTone.Warn)
-        hint(row)?.let { Text(it, style = ShifaTextStyles.metaSmall(), color = ShifaColors.Text.Secondary) }
-    }
+private fun PaymentCell(row: ApprovalRow) {
+    val hint =
+        when {
+            !row.canConfirm -> tr(Res.string.financesHintTooEarly)
+            row.hint == "VISIT_PASSED" || row.hint == "VISIT_ENDED" -> tr(Res.string.financesHintVisitEnded)
+            else -> return
+        }
+    Text(hint, style = ShifaTextStyles.metaSmall(), color = ShifaColors.Text.Secondary)
+}
 
 @Composable
 private fun RowActions(
@@ -958,12 +998,12 @@ private fun RowActions(
 ) {
     val on = state.actionable(row)
     ShifaPrimaryButton(
-        tr(Res.string.financesMarkAsPaid),
+        tr(Res.string.financesConfirmTitle),
         { actions.confirm(row) },
         Modifier.weight(1f, fill = full),
         enabled = on,
         size = ShifaButtonSize.Compact,
-        maxLines = 2, // "Отметить как оплаченный" in a table cell
+        maxLines = 2, // "Подтвердить оплату" in a narrow table cell
     )
     if (on) {
         ShifaIconButton(
@@ -982,8 +1022,8 @@ private fun GroupTable(
     actions: ApprovalsActions,
     opening: Long?,
 ) = DataTable(
-    // The price and the headers stay whole on one line; "Mark as paid" may take two lines (Russian, Uzbek); the
-    // service wraps and the patient and doctor are cut at the end when the table is narrow.
+    // From 1100 wide only (cards below). The price and the headers stay whole on one line; "Confirm payment" may take
+    // two lines; the service wraps and the patient and doctor are cut at the end.
     listOf(
         TableColumn(tr(Res.string.financesColAppointment), 1.1f),
         TableColumn(tr(Res.string.patient), 1.2f),

@@ -571,8 +571,8 @@
   },
   "financesToApproveFoot": {
     "en": {
-      "one": "{count} payment at the clinic up to today",
-      "other": "{count} payments at the clinic up to today"
+      "one": "{count} clinic payment up to today",
+      "other": "{count} clinic payments up to today"
     },
     "ru": {
       "few": "{count} оплаты в клинике по сегодняшний день",
