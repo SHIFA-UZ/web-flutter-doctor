@@ -78,8 +78,8 @@
         <item quantity="other">%1$s% of collected · %2$s payments</item>
     </plurals>
     <plurals name="financesToApproveFoot">
-        <item quantity="one">%1$s in-clinic payment up to today</item>
-        <item quantity="other">%1$s in-clinic payments up to today</item>
+        <item quantity="one">%1$s payment at the clinic up to today</item>
+        <item quantity="other">%1$s payments at the clinic up to today</item>
     </plurals>
     <plurals name="followUpTasksCount">
         <item quantity="one">%1$s follow-up task</item>

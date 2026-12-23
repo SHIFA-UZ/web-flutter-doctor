@@ -41,7 +41,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import shifa.doctor.data.api.endpointMissing
@@ -59,6 +61,7 @@ import shifa.doctor.data.model.CurrencyTotal
 import shifa.doctor.data.model.FinanceOption
 import shifa.doctor.data.model.MyClinic
 import shifa.doctor.data.model.PaymentConfirmed
+import shifa.doctor.data.model.patientDisplayId
 import shifa.doctor.data.tracking.Tracker
 import shifa.doctor.data.tracking.Tracking
 import shifa.doctor.data.tracking.events.FinancesEvents
@@ -107,12 +110,12 @@ import shifa.doctor.generated.resources.ic_wallet_22
 import shifa.doctor.generated.resources.loading
 import shifa.doctor.generated.resources.moreActions
 import shifa.doctor.generated.resources.patient
-import shifa.doctor.generated.resources.patientIdLabel
 import shifa.doctor.generated.resources.retry
 import shifa.doctor.generated.resources.servicePaymentInClinic
 import shifa.doctor.generated.resources.today
 import shifa.doctor.generated.resources.upcoming
 import shifa.doctor.ui.calendar.longDate
+import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
 import shifa.doctor.ui.theme.ShifaColors
@@ -200,9 +203,13 @@ data class ApprovalsUiState(
 ) {
     val filtered: Boolean get() = query.isNotBlank() || doctorId != null || service != null
 
-    /** Whether [row]'s money actions are on: the server allows it, its currency is known, no outcome is unknown. */
+    /**
+     * Whether [row]'s money actions are on: the server allows it, its currency is known, no outcome is unknown, here or
+     * in the appointment panel or the visit screen ([unverifiedPayments]).
+     */
     fun actionable(row: ApprovalRow): Boolean =
-        row.canConfirm && row.currency != null && row.appointmentId !in unverified
+        row.canConfirm && row.currency != null && row.appointmentId !in unverified &&
+            row.appointmentId !in unverifiedPayments
 }
 
 /**
@@ -250,16 +257,20 @@ class ApprovalsViewModel(
         viewModelScope.launch { repo.changed.drop(1).collect { load() } }
     }
 
-    /** Page 0 with the current filters. Its success clears the visits that were unverified when it started. */
+    /**
+     * Page 0 with the current filters. Its success clears the visits that were unverified when it started, here and
+     * for the appointment panel and the visit screen.
+     */
     fun load() {
         read?.cancel()
-        _state.update { it.copy(loading = true, loadingMore = false) }
+        _state.update { it.copy(loading = true, loadingMore = false, forbidden = false) }
         val s = _state.value
-        val checking = s.unverified
+        val checking = s.unverified + unverifiedPayments
         read =
             viewModelScope.launch {
                 repo.approvals(clinic.clinicId, s.filter.wire, s.query.trim(), s.doctorId, s.service, 0).fold(
                     { a ->
+                        a.liftShared(checking)
                         _state.update {
                             it.applied(a).copy(
                                 rows = a.rows,
@@ -281,11 +292,13 @@ class ApprovalsViewModel(
         if (s.last || s.rows == null || s.loading || s.error != null || read?.isActive == true) return
         if (typing?.isActive == true) return
         _state.update { it.copy(loadingMore = true) }
+        val checking = unverifiedPayments.toSet()
         read =
             viewModelScope.launch {
                 val next = s.page + 1
                 repo.approvals(clinic.clinicId, s.filter.wire, s.query.trim(), s.doctorId, s.service, next).fold(
                     { a ->
+                        a.liftShared(checking)
                         _state.update {
                             // ponytail: offset paging; a visit that moved across the page edge meanwhile can be
                             // skipped (the next reload shows it). A repeated one is dropped here.
@@ -299,6 +312,12 @@ class ApprovalsViewModel(
                     ::failed,
                 )
             }
+    }
+
+    // Shared locks lift only for visits a fresh answer shows: still waiting, or confirmed today.
+    private fun Approvals.liftShared(checking: Set<Long>) {
+        val shown = rows.map { it.appointmentId } + confirmedToday.mapNotNull { it.appointmentId }
+        unverifiedPayments -= checking.filter { it in shown }
     }
 
     private fun ApprovalsUiState.applied(a: Approvals) =
@@ -433,6 +452,7 @@ class ApprovalsViewModel(
     // The visit's money actions stay off until a read that starts now has succeeded (paid, or outcome unknown).
     private fun holdUntilRead(visit: Long?) {
         visit ?: return
+        unverifiedPayments += visit // the panel and the visit screen lock it too
         _state.update { it.copy(unverified = it.unverified + visit) }
         load()
     }
@@ -537,7 +557,11 @@ internal fun ApprovalsTab(
         if (focusAppointmentId != null) host.focusTaken(focusAppointmentId)
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state.forbidden) { if (state.forbidden) host.noAccess() }
+    LaunchedEffect(vm) {
+        // A 403 of an earlier showing: read again first (access may be back), then watch for a new one.
+        if (vm.state.value.forbidden) vm.load()
+        vm.state.map { it.forbidden }.distinctUntilChanged().collect { if (it) host.noAccess() }
+    }
     val actions =
         remember(vm, host) {
             ApprovalsActions(
@@ -796,7 +820,9 @@ private fun Filters(
                     ApprovalFilter.Upcoming -> Res.string.upcoming to state.counts.upcoming
                     ApprovalFilter.Overdue -> Res.string.clinicFinanceInstallFilterOverdue to state.counts.overdue
                 }
-            ShifaChip(tr(Res.string.financesChipCount, tr(label), n), state.filter == f, { actions.filter(f) })
+            // No counts before a read has answered: zeros would say nothing waits.
+            val text = if (state.rows == null) tr(label) else tr(Res.string.financesChipCount, tr(label), n)
+            ShifaChip(text, state.filter == f, { actions.filter(f) })
         }
     }
     if (state.filtered) ShifaLink(tr(Res.string.clearFilters), actions.clearFilters)
@@ -945,7 +971,7 @@ private fun GroupTable(
         1 ->
             Column {
                 cellText(row.patientName ?: "—")
-                row.patientId?.let { small(tr(Res.string.patientIdLabel, it)) }
+                row.patientId?.let { small(patientDisplayId(it)) }
             }
         2 -> cellText(row.serviceTitle ?: "—")
         3 -> cellText(row.doctorName ?: "—")
@@ -974,7 +1000,7 @@ private fun RowCard(
         main = {
             Column {
                 cellText(row.patientName ?: "—", bold = true)
-                row.patientId?.let { small(tr(Res.string.patientIdLabel, it)) }
+                row.patientId?.let { small(patientDisplayId(it)) }
             }
         },
         cells =

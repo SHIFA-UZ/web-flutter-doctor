@@ -168,11 +168,14 @@ internal fun compactText(
 private val RECEIPT_EXTENSIONS = setOf("pdf", "jpg", "jpeg", "png")
 private const val RECEIPT_MAX_BYTES = 10 * 1024 * 1024
 
-/** Why a picked file cannot be a receipt, or null when it can: PDF, JPG or PNG, 10 MB at most (section 4.8). */
+/**
+ * Why a picked file cannot be a receipt, or null when it can: a PDF, JPG or PNG that is not empty, 10 MB at most
+ * (section 4.8; the backend refuses an empty file as `RECEIPT_FILE_INVALID`).
+ */
 internal fun receiptProblem(file: DocumentPickerResult): StringResource? =
     when {
         file.readFailed -> Res.string.financesReceiptFailed
-        file.fileName.substringAfterLast('.', "").lowercase() !in RECEIPT_EXTENSIONS ->
+        file.fileName.substringAfterLast('.', "").lowercase() !in RECEIPT_EXTENSIONS || file.fileBytes.isEmpty() ->
             Res.string.financesReceiptWrongType
         file.fileBytes.size > RECEIPT_MAX_BYTES -> Res.string.financesReceiptTooLarge
         else -> null

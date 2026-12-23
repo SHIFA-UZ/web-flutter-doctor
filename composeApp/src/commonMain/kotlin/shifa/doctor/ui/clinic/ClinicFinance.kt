@@ -185,6 +185,9 @@ data class ClinicFinanceUiState(
     // A payment sheet closed after a lost answer: the view whose rows must be read again before any money action.
     val unverified: FinanceView? = null,
 ) {
+    /** No money action now: a view is unverified, or [planId] is ([unverifiedPlans]: here or in its detail). */
+    fun locked(planId: Long?): Boolean = unverified != null || planId?.let { it in unverifiedPlans } == true
+
     /** Whether the open view has anything to show: a failed first read gets the error card, a failed refresh a banner. */
     val viewLoaded: Boolean
         get() =
@@ -326,6 +329,7 @@ class ClinicFinanceViewModel(
         val gen = ++generation
         loading?.cancel()
         val s = _state.value
+        val checking = unverifiedPlans.toSet()
         // A page still loading for the old filters is dropped with its "loading more" flag.
         _state.update { it.copy(loading = true, loadingMore = false, error = null, page = 0, last = true) }
         loading =
@@ -340,6 +344,8 @@ class ClinicFinanceViewModel(
                             }, { it })
                         FinanceView.Ledger ->
                             repo.ledger(id, range, 0).fold({ p ->
+                                // The fresh balances of the plans this page shows, here and in their detail.
+                                unverifiedPlans -= checking.filter { plan -> p.rows.any { it.treatmentPlanId == plan } }
                                 set(gen) { it.copy(ledger = p.rows, ledgerTotal = p.total, last = p.last) }
                                 null
                             }, { it })
@@ -476,6 +482,7 @@ class ClinicFinanceViewModel(
         if (s.last || s.loadingMore || s.loading) return
         val gen = generation
         val next = s.page + 1
+        val checking = unverifiedPlans.toSet()
         _state.update { it.copy(loadingMore = true) }
         viewModelScope.launch {
             val id = clinic.clinicId
@@ -483,6 +490,7 @@ class ClinicFinanceViewModel(
                 when (s.view) {
                     FinanceView.Ledger ->
                         repo.ledger(id, range, next).map { p ->
+                            unverifiedPlans -= checking.filter { plan -> p.rows.any { it.treatmentPlanId == plan } }
                             set(gen) {
                                 it.copy(
                                     ledger =
@@ -537,17 +545,19 @@ class ClinicFinanceViewModel(
     // --- Desk payment on a visit (09 §3.5) ---
 
     fun payMenu(row: LedgerRow?) =
-        _state.update { if (row != null && it.unverified != null) it else it.copy(payMenu = row) }
+        _state.update { if (row != null && it.locked(row.treatmentPlanId)) it else it.copy(payMenu = row) }
 
     /** "Paid by cash / card / transfer / other": asks first ([confirmFull] sends the visit's remaining amount). */
     fun payFull(
         row: LedgerRow,
         method: PayMethod,
-    ) = _state.update { if (it.unverified != null) it else it.copy(payMenu = null, confirmFull = FullPay(row, method)) }
+    ) = _state.update {
+        if (it.locked(row.treatmentPlanId)) it else it.copy(payMenu = null, confirmFull = FullPay(row, method))
+    }
 
     fun confirmFull() {
         val full = _state.value.confirmFull ?: return
-        if (full.busy || _state.value.busy || _state.value.unverified != null) return
+        if (full.busy || _state.value.busy || _state.value.locked(full.row.treatmentPlanId)) return
         _state.update { it.copy(confirmFull = full.copy(busy = true, error = null)) }
         record("ledger_full", full.row, full.row.remainingMinor, full.method, null, allowOver = false) { e, banner ->
             if (!e.refusedForSure) {
@@ -570,13 +580,14 @@ class ClinicFinanceViewModel(
         val full = _state.value.confirmFull ?: return
         if (full.busy) return
         keys.done()
+        if (full.unsure) full.row.treatmentPlanId?.let { unverifiedPlans += it }
         _state.update { it.copy(confirmFull = null, unverified = if (full.unsure) it.view else it.unverified) }
         if (full.unsure) load()
     }
 
     fun openCustomPay(row: LedgerRow) =
         _state.update {
-            if (it.unverified != null) {
+            if (it.locked(row.treatmentPlanId)) {
                 it
             } else {
                 it.copy(payMenu = null, pay = PaySheet(row, priceText(row.remainingMinor, row.currency)))
@@ -595,6 +606,7 @@ class ClinicFinanceViewModel(
         val sheet = _state.value.pay ?: return
         if (sheet.busy) return
         keys.done()
+        if (sheet.unsure) sheet.row.treatmentPlanId?.let { unverifiedPlans += it }
         _state.update { it.copy(pay = null, unverified = if (sheet.unsure) it.view else it.unverified) }
         if (sheet.unsure) load()
     }
@@ -602,7 +614,7 @@ class ClinicFinanceViewModel(
     fun savePay() {
         val sheet = _state.value.pay ?: return
         // Another action still running: the sheet must not start its spinner for a payment that won't be sent.
-        if (sheet.busy || _state.value.busy || _state.value.unverified != null) return
+        if (sheet.busy || _state.value.busy || _state.value.locked(sheet.row.treatmentPlanId)) return
         val amount = sheet.minor ?: return _state.update { it.copy(pay = sheet.copy(tried = true)) }
         _state.update { it.copy(pay = sheet.copy(tried = true, busy = true)) }
         val memo = sheet.memo.trim().ifEmpty { null }
@@ -670,11 +682,11 @@ class ClinicFinanceViewModel(
     // --- Installments (09 §3.7) ---
 
     fun installmentMenu(row: InstallmentRow?) =
-        _state.update { if (row != null && it.unverified != null) it else it.copy(installmentMenu = row) }
+        _state.update { if (row != null && it.locked(row.treatmentPlanId)) it else it.copy(installmentMenu = row) }
 
     fun openMarkPaid(row: InstallmentRow) =
         _state.update {
-            if (it.unverified != null) {
+            if (it.locked(row.treatmentPlanId)) {
                 it
             } else {
                 it.copy(
@@ -700,7 +712,7 @@ class ClinicFinanceViewModel(
 
     fun markPaid() {
         val sheet = _state.value.markPaid ?: return
-        if (sheet.busy || _state.value.unverified != null) return
+        if (sheet.busy || _state.value.locked(sheet.row.treatmentPlanId)) return
         _state.update { it.copy(markPaid = sheet.copy(busy = true)) }
         viewModelScope.launch {
             repo.markPaid(
@@ -951,3 +963,10 @@ class ClinicFinanceViewModel(
 }
 
 val RECORD_TYPES = listOf("INVOICE", "RECEIPT", "ESTIMATE", "CREDIT_NOTE")
+
+/**
+ * Plans whose desk payment had an unknown outcome and that no fresh read has checked since (section 5, rule 14), from
+ * the ledger or the plan's detail: their payment actions stay off in both until one has (as `unverifiedPayments` for
+ * visits). ponytail: in memory only; an app restart forgets it (the same key is gone then too).
+ */
+internal val unverifiedPlans = mutableSetOf<Long>()

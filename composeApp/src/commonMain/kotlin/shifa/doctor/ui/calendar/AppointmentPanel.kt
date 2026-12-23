@@ -1089,6 +1089,8 @@ private fun StatusChips(a: CalendarEntry.Appointment) =
                 ProfileChip(label, bg, ink)
             }
         }
+        // Beside the payment it qualifies; the way to the refund is To payment, when the user may open it.
+        if (a.refundRequired) RefundOwedChip()
     }
 
 /** The payment's warnings: a lost confirm answer (with Retry), "already paid", a receipt that didn't upload. */
@@ -1153,8 +1155,6 @@ private fun PaymentActions(
             }
         }
     }
-    // The way to the refund is To payment below, when the user may open it.
-    if (a.refundRequired) RefundOwedChip()
     if (state.canConfirm) {
         ShifaSecondaryButton(tr(Res.string.financesApprovePayment), actions.approvePayment, Modifier.fillMaxWidth())
     }

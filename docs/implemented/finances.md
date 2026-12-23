@@ -179,6 +179,10 @@ See `visits.md`, "DOC-13 · The booked service is already paid".
 - **After that Close**, the money actions of that visit or payment stay off until one read of it succeeded: Approvals
   `unverified` (visit ids), panel `paymentUnverified` (with "We couldn't check this visit's payment…" and Retry),
   payment detail `stale`. A failed read keeps them off with Retry. Every Finances list and the badge read again.
+  The visit lock is one set for Approvals, the panel and the visit screen (`unverifiedPayments`); a plan's desk payment
+  lock is one set for the ledger and the plan's detail (`unverifiedPlans`). The refund step's store sits above its
+  sheet host, so a web resize across 560 (tray ↔ dialog) keeps its key and its lock. A refund, or its Close after a
+  lost answer, drops the visit's cached calendar days, as a confirm does.
 - **A sure refusal** (a plain 4xx other than 429): nothing was written, the key goes, the fields stay editable. A 429
   keeps the key, and after a lost answer it keeps the lock too (the limit can come before the server looked at the key).
 - **409 `PAYMENT_ALREADY_CONFIRMED` is not a success.** Another payment exists (a colleague's, an earlier one, an
@@ -248,6 +252,19 @@ only as `amount_bucket`. Screens `finances`, `finances_insights`, `finances_appr
   (`unverifiedPayments` is shared by both). The server still decides: no role, status or date rule in the app.
 - Screenshots: `RefundOwed_history`, `RefundOwed_historyWide`, `RefundOwed_detail`, `Calendar_refundOwed`,
   `Calendar_refundOwedDetails`, `Calendar_appointmentPanelRefundOwed`, `Visit_approvePayment`.
+
+## Final fix round (2026-12-23)
+
+- "Full" and 100 % refund exactly what is left (`allLeft`), so less than one sum can be refunded too. The amount is
+  checked as typed; the button names an amount only when it can be refunded and is off otherwise.
+- A count read after a write never picks the first tab (it could drop an open confirm sheet and its upload).
+- An empty receipt file is refused (`financesReceiptWrongType`), as the backend would.
+- Approvals chips show counts only once a read has answered. Patient ids print as `P-00012` (`patientDisplayId`).
+- Insights: a null share prints only the count; In app and At the clinic use `ic_card_22` and `ic_clinic_22` (the
+  board's card and clinic icons); the other currencies on To approve read "Other currencies: …"
+  (`financesToApproveOther`); the heat map draws every hour from the first to the last.
+- The panel's "Refund owed" sits beside the payment chip. A disabled input with a value keeps its label (kit,
+  `ShifaInputField`), so the locked confirm sheet still says what the amount is.
 
 ## Tests
 

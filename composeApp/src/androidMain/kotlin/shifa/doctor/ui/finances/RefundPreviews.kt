@@ -54,7 +54,7 @@ internal fun RefundPartialPreview() =
 
 @Preview(widthDp = 402, heightDp = 874)
 @Composable
-internal fun RefundErrorsPreview() = Step(RefundUiState(partlyRefunded, amount = "400000", tried = true))
+internal fun RefundErrorsPreview() = Step(RefundUiState(partlyRefunded, amount = "400000"))
 
 @Preview(widthDp = 1440, heightDp = 960)
 @Composable

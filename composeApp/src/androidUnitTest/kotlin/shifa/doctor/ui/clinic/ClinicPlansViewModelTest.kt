@@ -96,6 +96,7 @@ class ClinicPlansViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(main)
 
     @After fun tearDown() {
+        unverifiedPlans.clear()
         created.stopAll()
         Dispatchers.resetMain()
     }
@@ -360,5 +361,32 @@ class ClinicPlansViewModelTest {
         settle { !vm.state.value.unverified }
         vm.openPay()
         assertThat(vm.state.value.pay).isNotNull()
+    }
+
+    @Test
+    fun `a plan left unverified by the ledger stays off here until its detail was read, and the other way round`() {
+        val vm = detail()
+        unverifiedPlans += 501L // the ledger closed a desk payment sheet of this plan after a lost answer
+        detailFails = true
+        vm.load()
+        settle { vm.state.value.error != null }
+        assertThat(vm.state.value.unverified).isTrue()
+        vm.openPay()
+        assertThat(vm.state.value.pay).isNull()
+        detailFails = false
+        vm.load()
+        settle { !vm.state.value.unverified }
+        assertThat(unverifiedPlans).isEmpty()
+        vm.openPay()
+        assertThat(vm.state.value.pay).isNotNull()
+        // A lost answer here locks the plan for the ledger too.
+        paymentFails = true
+        vm.savePay()
+        settle { vm.state.value.pay?.unsure == true }
+        paymentFails = false
+        detailFails = true
+        vm.closePay()
+        assertThat(unverifiedPlans).containsExactly(501L)
+        settle { vm.state.value.error != null }
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -30,13 +31,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
-import shifa.doctor.ScopedViewModels
 import shifa.doctor.data.api.IdempotencyKeys
 import shifa.doctor.data.api.refusedForSure
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toFailureReason
 import shifa.doctor.data.api.toMoneyWriteMessage
 import shifa.doctor.data.api.unsure
+import shifa.doctor.data.calendar.CalendarRepository
+import shifa.doctor.data.calendar.calendarRepository
 import shifa.doctor.data.finance.FinancesRepository
 import shifa.doctor.data.finance.financesRepository
 import shifa.doctor.data.model.ApiException
@@ -94,6 +96,7 @@ import shifa.doctor.ui.widgets.ShifaInputField
 import shifa.doctor.ui.widgets.ShifaOptionList
 import shifa.doctor.ui.widgets.ShifaSlider
 import shifa.doctor.utils.Money
+import shifa.doctor.utils.PracticeClock
 import shifa.doctor.utils.tr
 import kotlin.math.roundToLong
 
@@ -147,19 +150,21 @@ data class RefundUiState(
     val amount: String = payment.currency?.let { amountText(payment.refundableMinor, it) }.orEmpty(), // as typed
     val route: String = "CLINIC",
     val reason: String? = null, // a reason code or null
-    val tried: Boolean = false,
     val busy: Boolean = false,
     val error: CodeBanner? = null,
     val unsure: Boolean = false, // unknown outcome: everything locked, only Retry and Close
     val refunded: Long? = null, // the refund went through: its amount
     val forbidden: Boolean = false, // 403: the opener shows no access
+    val allLeft: Boolean = false, // Full or 100 % (and the step as it opens): exactly what is left, whatever is shown
 ) {
     // The step opens only with a currency (PaymentDetail.canRefund). UZS is typed in whole sums: the whole sums of what
-    // is left mean all of it, tiyin included, so nothing stays behind that could never be refunded.
+    // is left mean all of it, tiyin included, so nothing stays behind that could never be refunded (also less than one
+    // sum: [allLeft]).
     val amountMinor: Long?
         get() =
             payment.currency?.let { c ->
                 val left = payment.refundableMinor
+                if (allLeft) return@let left
                 Money.parse(amount, c)?.let { m ->
                     if (c.equals("UZS", ignoreCase = true) && m > 0 && m == left / 100 * 100) left else m
                 }
@@ -168,11 +173,10 @@ data class RefundUiState(
     val full: Boolean get() = amountMinor == payment.refundableMinor && payment.refundedMinor == 0L
     val valid: Boolean get() = payment.canRefund && (amountMinor ?: 0) in 1..payment.refundableMinor
 
-    /** The amount field's error after a tap on the button (its argument is what can be refunded). */
+    /** The amount field's error, as typed (its argument is what can be refunded). */
     val amountError: StringResource?
         get() =
             when {
-                !tried -> null
                 (amountMinor ?: 0) <= 0 -> Res.string.amountGreaterThanZero
                 (amountMinor ?: 0) > payment.refundableMinor -> Res.string.financesRefundTooMuch
                 else -> null
@@ -197,8 +201,9 @@ class RefundViewModel(
     payment: PaymentDetail,
     private val repo: FinancesRepository = financesRepository,
     private val tracker: Tracker = Tracking,
+    private val calendar: CalendarRepository = calendarRepository,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(RefundUiState(payment))
+    private val _state = MutableStateFlow(RefundUiState(payment, allLeft = true))
     val state: StateFlow<RefundUiState> = _state.asStateFlow()
     private val keys = IdempotencyKeys()
     private var closed = false
@@ -208,13 +213,18 @@ class RefundViewModel(
 
     /** Text with any other character is ignored, not stripped (as the confirm sheet's amount). */
     fun amount(text: String) {
-        if (text.length <= AMOUNT_MAX && text.all { c -> c.isDigit() || c in " .," }) edit { it.copy(amount = text) }
+        if (text.length <= AMOUNT_MAX && text.all { c -> c.isDigit() || c in " .," }) {
+            edit { it.copy(amount = text, allLeft = false) }
+        }
     }
 
-    /** The slider and the quick chips: a percentage of what is left, on the step. */
+    /** The slider and the quick chips: a percentage of what is left, on the step; 100 % is all of it. */
     fun percent(p: Float) =
         edit { s ->
-            s.payment.currency?.let { c -> s.copy(amount = amountText(refundStep(s.payment, p.roundToLong()), c)) } ?: s
+            val pct = p.roundToLong()
+            s.payment.currency?.let { c ->
+                s.copy(amount = amountText(refundStep(s.payment, pct), c), allLeft = pct >= 100)
+            } ?: s
         }
 
     fun route(r: String) = edit { s -> if (r == "CARD" && !s.cardAllowed) s else s.copy(route = r) }
@@ -230,7 +240,10 @@ class RefundViewModel(
         if (s.busy) return false
         closed = true
         keys.done()
-        if (s.unsure) repo.touch()
+        if (s.unsure) {
+            repo.touch()
+            dropVisitDays()
+        }
         return true
     }
 
@@ -239,17 +252,15 @@ class RefundViewModel(
         if (s.busy || s.refunded != null || s.forbidden || closed) return
         val currency = s.payment.currency ?: return
         val minor = s.amountMinor
-        if (minor == null || !s.valid) {
-            _state.update { it.copy(tried = true) }
-            return
-        }
+        if (minor == null || !s.valid) return // the field says why; the button is off
         // route() and readAgain() keep CARD to a payment that lists it.
         val body = RefundRequest(minor, s.route, s.reason)
-        _state.update { it.copy(busy = true, tried = true, error = null) }
+        _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             repo.refund(clinicId, s.payment.ref, body, keys.current()).fold(
                 {
                     keys.done()
+                    dropVisitDays()
                     tracker.track(
                         FinancesEvents.RefundRecorded(
                             body.route.lowercase(),
@@ -264,6 +275,10 @@ class RefundViewModel(
             )
         }
     }
+
+    // The visit's cached calendar days may still say paid (or "Refund owed"): the panel reads them again.
+    private fun dropVisitDays() =
+        calendar.dropDaysAround(PracticeClock.parseInstant(_state.value.payment.appointmentStartAt))
 
     private suspend fun failed(
         e: Throwable,
@@ -340,17 +355,21 @@ class RefundViewModel(
     }
 }
 
-/** The refund step of the payment sheet (DOC-10); [onRefunded] gets the refunded amount in minor units. */
+/**
+ * The refund step of the payment sheet (DOC-10); [onRefunded] gets the refunded amount in minor units. [owner] is the
+ * step's own store, held by the opener above its sheet host: the key and the typed amount go when the opener leaves the
+ * step, never when a resize across 560 swaps the tray and the dialog.
+ */
 @Composable
 internal fun RefundStep(
+    owner: ViewModelStoreOwner,
     clinicId: Long,
     payment: PaymentDetail,
     onBack: () -> Unit,
     onRefunded: (Long) -> Unit,
     onForbidden: () -> Unit,
-) = ScopedViewModels {
-    // Its own store: the key and the typed amount go when the opener leaves the step.
-    val vm = viewModel { RefundViewModel(clinicId, payment) }
+) {
+    val vm = viewModel(viewModelStoreOwner = owner) { RefundViewModel(clinicId, payment) }
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.refunded) { state.refunded?.let(onRefunded) }
     LaunchedEffect(state.forbidden) { if (state.forbidden) onForbidden() }
@@ -394,6 +413,8 @@ internal fun RefundContent(
         tr(Res.string.financesRefundPayment),
         when {
             state.unsure -> tr(Res.string.retry)
+            // The button names only an amount that can be refunded.
+            !state.valid -> tr(Res.string.financesRefundPayment)
             state.full -> tr(Res.string.financesRefundInFull, moneyText(minor, currency))
             else -> tr(Res.string.financesRefundPart, moneyText(minor, currency))
         },
@@ -403,6 +424,7 @@ internal fun RefundContent(
         cancelText = tr(if (state.unsure) Res.string.close else Res.string.back),
         onCancel = actions.back,
         confirmLoading = state.busy,
+        confirmEnabled = state.valid,
     ) {
         state.error?.let { e -> codeBanner(e)?.let { it() } }
         Column(
@@ -436,7 +458,7 @@ internal fun RefundContent(
         ShifaSlider(
             state.percent,
             actions.percent,
-            tr(Res.string.financesRefundPart, moneyText(minor, currency)),
+            tr(Res.string.financesRefundPart, moneyText(minor.coerceIn(0, left), currency)),
             tr(Res.string.financesRefundKept, moneyText((left - minor).coerceAtLeast(0), currency)),
         )
         Row(

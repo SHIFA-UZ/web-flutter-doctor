@@ -12,13 +12,17 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.LocalDate
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import shifa.doctor.data.api.createHttpClient
+import shifa.doctor.data.calendar.CalendarRepository
+import shifa.doctor.data.calendar.DayKey
 import shifa.doctor.data.finance.FinancesRepository
 import shifa.doctor.data.model.PaymentDetail
 import shifa.doctor.data.tracking.RecordingTracker
@@ -65,6 +69,7 @@ class RefundViewModelTest {
                             }
                         }
                         path == "clinics/1/finance/payment-history/PAY-1042" -> detail.also { reads.incrementAndGet() }
+                        path == "calendar" -> HttpStatusCode.OK to "[]"
                         else -> HttpStatusCode.NotFound to "{}"
                     }
                 if (answer == null) throw java.io.IOException("no answer")
@@ -72,7 +77,9 @@ class RefundViewModelTest {
             },
         )
     private val repo = FinancesRepository { client }
+    private val calendar = CalendarRepository({ client })
     private val tracker = RecordingTracker()
+    private val visitDay = DayKey(LocalDate(2026, 12, 22))
 
     private val payment =
         PaymentDetail(
@@ -84,6 +91,7 @@ class RefundViewModelTest {
             collectedMinor = 30_000_000,
             currency = "UZS",
             patientName = "Dilnoza Rahimova",
+            appointmentStartAt = "2026-12-22T05:30:00Z",
             refundableMinor = 30_000_000,
             refundRoutes = listOf("CLINIC"),
         )
@@ -105,7 +113,7 @@ class RefundViewModelTest {
     }
 
     private fun vm(p: PaymentDetail = payment): RefundViewModel =
-        RefundViewModel(1, p, repo, tracker).also {
+        RefundViewModel(1, p, repo, tracker, calendar).also {
             created += it
         }
 
@@ -151,9 +159,12 @@ class RefundViewModelTest {
     }
 
     @Test
-    fun `zero and too much show their errors and send nothing`() {
+    fun `zero and too much show their errors as typed and send nothing`() {
         val classToTest = vm(partly)
-        assertThat(classToTest.state.value.amountError).isNull() // only after a tap on the button
+        assertThat(classToTest.state.value.amountError).isNull()
+        classToTest.amount("250 001")
+        assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.financesRefundTooMuch) // before any tap
+        assertThat(classToTest.state.value.valid).isFalse() // the button is off
         classToTest.amount("0")
         classToTest.send()
         assertThat(classToTest.state.value.amountError).isEqualTo(Res.string.amountGreaterThanZero)
@@ -227,10 +238,43 @@ class RefundViewModelTest {
         tiyin.percent(50f)
         tiyin.percent(100f)
         assertThat(tiyin.state.value.amountMinor).isEqualTo(10_099)
-        // ... but zero stays zero, even with less than one sum left.
+        // Less than one sum left: the step still opens on all of it; a typed zero stays zero.
         val crumbs = vm(partly.copy(refundableMinor = 99))
+        assertThat(crumbs.state.value.amountMinor).isEqualTo(99)
+        crumbs.amount("0")
         assertThat(crumbs.state.value.amountMinor).isEqualTo(0)
         assertThat(crumbs.state.value.valid).isFalse()
+    }
+
+    @Test
+    fun `Full sends exactly what is left, tiyin included, whatever the field shows`() {
+        listOf(99L, 1_234_567L).forEach { left ->
+            val classToTest = vm(partly.copy(refundableMinor = left))
+            classToTest.amount("1")
+            classToTest.percent(100f)
+            assertThat(classToTest.state.value.valid).isTrue()
+            assertThat(classToTest.state.value.amountError).isNull()
+            classToTest.sendAndWait()
+            assertThat(writes.last()).isEqualTo("""$refundPath {"amountMinor":$left,"route":"CLINIC"}""")
+        }
+    }
+
+    @Test
+    fun `a refund, or closing after a lost answer, drops the visit's cached calendar days`() {
+        runBlocking { calendar.day(visitDay) }
+        assertThat(calendar.state.value.days).isNotEmpty()
+        val classToTest = vm()
+        classToTest.sendAndWait()
+        waitFor { classToTest.state.value.refunded != null }
+        assertThat(calendar.state.value.days).isEmpty()
+
+        refundAnswers += HttpStatusCode.BadGateway to "{}"
+        runBlocking { calendar.day(visitDay) }
+        val lost = vm()
+        lost.sendAndWait()
+        assertThat(calendar.state.value.days).isNotEmpty()
+        assertThat(lost.back()).isTrue()
+        assertThat(calendar.state.value.days).isEmpty()
     }
 
     @Test

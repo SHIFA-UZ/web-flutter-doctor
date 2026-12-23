@@ -738,7 +738,16 @@ class PlanDetailViewModel(
 
     fun load() {
         val gen = ++generation
-        _state.update { it.copy(loading = it.detail == null, error = null, visitsFailed = false) }
+        // A payment of the plan left unverified in the ledger locks it here too, until this read succeeds.
+        val checking = planId in unverifiedPlans
+        _state.update {
+            it.copy(
+                loading = it.detail == null,
+                error = null,
+                visitsFailed = false,
+                unverified = it.unverified || checking,
+            )
+        }
         viewModelScope.launch {
             val visits = repo.visits(planId)
             if (gen == generation) {
@@ -751,7 +760,10 @@ class PlanDetailViewModel(
             val result = repo.detail(planId)
             if (gen != generation) return@launch
             result.fold(
-                { d -> _state.update { it.copy(detail = d, loading = false, notFound = false, unverified = false) } },
+                { d ->
+                    if (checking) unverifiedPlans -= planId
+                    _state.update { it.copy(detail = d, loading = false, notFound = false, unverified = false) }
+                },
                 { e ->
                     _state.update {
                         if (e is ApiException.NotFound) {
@@ -821,7 +833,7 @@ class PlanDetailViewModel(
 
     fun openPay() {
         val p = _state.value.detail?.summary ?: return
-        if (_state.value.unverified) return
+        if (_state.value.unverified || planId in unverifiedPlans) return
         _state.update { it.copy(menu = false, pay = PlanPaySheet(priceText(p.owedMinor.coerceAtLeast(0), p.currency))) }
     }
 
@@ -837,6 +849,7 @@ class PlanDetailViewModel(
         val sheet = _state.value.pay ?: return
         if (sheet.busy) return
         keys.done()
+        if (sheet.unsure) unverifiedPlans += planId // the ledger locks it too
         _state.update { it.copy(pay = null, unverified = it.unverified || sheet.unsure) }
         if (sheet.unsure) load()
     }
@@ -844,7 +857,7 @@ class PlanDetailViewModel(
     fun savePay() {
         val sheet = _state.value.pay ?: return
         val plan = _state.value.detail?.summary ?: return
-        if (sheet.busy || _state.value.unverified) return
+        if (sheet.busy || _state.value.unverified || planId in unverifiedPlans) return
         val amount =
             Money.parse(sheet.amount, plan.currency)?.takeIf {
                 it > 0

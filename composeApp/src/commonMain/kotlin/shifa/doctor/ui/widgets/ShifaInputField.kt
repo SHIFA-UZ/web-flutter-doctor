@@ -109,7 +109,8 @@ fun ShifaInputField(
                         Modifier.weight(1f).then(if (multiline) Modifier else Modifier.height(ShifaSize.S30)),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        val floating = enabled && (focused || isError || value.isNotEmpty())
+                        // A disabled field with a value keeps its label: the value alone doesn't say what it is.
+                        val floating = focused || isError || value.isNotEmpty()
                         if (floating) Text(label, style = ShifaTextStyles.caption(), color = ShifaColors.Text.Tertiary)
                         Box(if (multiline) Modifier else Modifier.lineBox(MaterialTheme.typography.bodyLarge)) {
                             if (!floating && value.isEmpty()) {

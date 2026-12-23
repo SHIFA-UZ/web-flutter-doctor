@@ -1374,13 +1374,13 @@
     <string name="financesAlreadyConfirmedRef">This visit is already marked as paid (%1$s).</string>
     <string name="financesAmountError">Enter the amount the patient paid</string>
     <string name="financesAmountPaid">Amount paid, %1$s</string>
-    <string name="financesApprovalsEmptyBody">No in-clinic payments are waiting for approval.</string>
+    <string name="financesApprovalsEmptyBody">No payments at the clinic are waiting for approval.</string>
     <string name="financesApprovalsEmptyTitle">All caught up</string>
     <string name="financesApprovalsFocus">Showing the payment to approve for %1$s, opened from an appointment.</string>
-    <string name="financesApprovalsNoMatchBody">No in-clinic payments match these filters.</string>
+    <string name="financesApprovalsNoMatchBody">No payments at the clinic match these filters.</string>
     <string name="financesApprovalsNoMatchTitle">Nothing here</string>
     <string name="financesApprovalsSearchHint">Patient, patient ID or service</string>
-    <string name="financesApprovalsTruncated">Only the first 2,000 visits are counted. Use the filters to narrow the list.</string>
+    <string name="financesApprovalsTruncated">Only the first 2 000 visits are counted. Use the filters to narrow the list.</string>
     <string name="financesApprovePayment">Approve payment</string>
     <string name="financesAtClinic">At the clinic</string>
     <string name="financesBackToHome">Back to Home</string>
@@ -1509,6 +1509,7 @@
     <string name="financesTabApprovals">Approvals</string>
     <string name="financesTabInsights">Insights</string>
     <string name="financesToApproveBadge">%1$s to approve</string>
+    <string name="financesToApproveOther">Other currencies: %1$s</string>
     <string name="financesToPayment">To payment</string>
     <string name="financesTomorrow">Tomorrow</string>
     <string name="financesUnavailable">This part of Finances isn't available yet. Try again later.</string>

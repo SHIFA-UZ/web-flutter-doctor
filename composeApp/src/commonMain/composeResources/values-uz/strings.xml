@@ -1509,6 +1509,7 @@
     <string name="financesTabApprovals">Tasdiqlash</string>
     <string name="financesTabInsights">Tahlil</string>
     <string name="financesToApproveBadge">%1$s ta tasdiqlash kerak</string>
+    <string name="financesToApproveOther">Boshqa valyutalar: %1$s</string>
     <string name="financesToPayment">To'lovga o'tish</string>
     <string name="financesTomorrow">Ertaga</string>
     <string name="financesUnavailable">Moliyaning bu qismi hali mavjud emas. Keyinroq urinib ko'ring.</string>

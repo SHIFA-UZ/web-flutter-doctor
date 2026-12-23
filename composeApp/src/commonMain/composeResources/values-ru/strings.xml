@@ -1509,6 +1509,7 @@
     <string name="financesTabApprovals">Подтверждения</string>
     <string name="financesTabInsights">Аналитика</string>
     <string name="financesToApproveBadge">%1$s на подтверждение</string>
+    <string name="financesToApproveOther">Другие валюты: %1$s</string>
     <string name="financesToPayment">К оплате</string>
     <string name="financesTomorrow">Завтра</string>
     <string name="financesUnavailable">Этот раздел финансов пока недоступен. Попробуйте позже.</string>

@@ -3123,6 +3123,7 @@
   "financesAllPayments": "Все оплаты",
   "financesKpiCollected": "Получено",
   "financesKpiToApprove": "На подтверждение",
+  "financesToApproveOther": "Другие валюты: {amounts}",
   "financesKpiVsPrevious": "к прошлому периоду",
   "financesChartOverTime": "Поступления по времени",
   "financesChartByService": "По услугам",

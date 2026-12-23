@@ -35,6 +35,7 @@ class FinancesViewModelTest {
     private var clinics = """[{"clinicId":1,"name":"Shifa Demo Clinic","canAccessFinances":true}]"""
     private var count = 3
     private var countForbidden = false
+    private var countFails = false
 
     // The day (and doctor) the calendar answers with visit 77; any other day is empty.
     private var visitDay = "2026-12-22"
@@ -53,6 +54,8 @@ class FinancesViewModelTest {
                                 HttpStatusCode.Forbidden,
                                 headersOf(HttpHeaders.ContentType, "application/json"),
                             )
+                        path.endsWith("approvals/count") && countFails ->
+                            return@MockEngine respond("{}", HttpStatusCode.InternalServerError)
                         path.endsWith("approvals/count") -> """{"count":$count}"""
                         path == "calendar" && req.url.parameters["day"] == visitDay ->
                             """[{"type":"APPOINTMENT","appointmentId":77,"startAt":"2026-12-22T18:30:00Z","endAt":"2026-12-22T19:00:00Z","patientName":"Dilnoza"}]"""
@@ -64,6 +67,7 @@ class FinancesViewModelTest {
         )
     private val clinicsRepo = ClinicsRepository({ client }, com.russhwolf.settings.MapSettings(), { "u1" })
     private val calendar = CalendarRepository({ client })
+    private val finances = FinancesRepository { client }
     private val tracker = RecordingTracker()
 
     @Before fun setUp() {
@@ -81,7 +85,7 @@ class FinancesViewModelTest {
         runBlocking { clinicsRepo.mine() }
         return FinancesViewModel(
             clinicsRepo,
-            FinancesRepository { client },
+            finances,
             calendar,
             ProfileRepository { client },
             tracker,
@@ -127,6 +131,23 @@ class FinancesViewModelTest {
         val none = vm()
         waitFor { paths.count { it.endsWith("approvals/count") } == 2 }
         waitFor { none.state.value.tab == FinancesTab.Insights }
+    }
+
+    @Test
+    fun `after a failed first count, a count read after a write never switches the tab`() {
+        countFails = true
+        val classToTest = vm()
+        waitFor { paths.count { it.endsWith("approvals/count") } == 1 }
+        countFails = false
+        count = 0
+        finances.touch() // a confirm on the last waiting visit, its receipt upload still running
+        waitFor { paths.count { it.endsWith("approvals/count") } == 2 }
+        Thread.sleep(200)
+        // A later count that answers is a marker: once it shows, the zero before it was applied too.
+        count = 7
+        finances.touch()
+        waitFor { classToTest.state.value.approvalsCount == 7L }
+        assertThat(classToTest.state.value.tab).isEqualTo(FinancesTab.Approvals)
     }
 
     @Test

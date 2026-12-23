@@ -3,6 +3,7 @@
 package shifa.doctor.ui.finances
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.runComposeUiTest
@@ -246,16 +247,22 @@ class InsightsViewModelTest {
     }
 
     @Test
-    fun `a null delta shows no change and a null share prints 0`() {
+    fun `a null delta shows no change and a null share prints no percent, only the count`() {
         val shown = tiles(opened())
         assertThat(shown[0].delta).isEqualTo("11%")
         assertThat(shown[0].deltaUp).isTrue()
         assertThat(shown[1].percent).isEqualTo(63)
         nullFigures = true
-        val none = tiles(opened())
+        val vm = opened()
+        val none = tiles(vm)
         assertThat(none[0].delta).isNull()
-        assertThat(none[1].percent).isEqualTo(0)
-        assertThat(none[2].percent).isEqualTo(0)
+        assertThat(none[1].percent).isNull()
+        assertThat(none[2].percent).isNull()
+        drawn(vm) {
+            onNodeWithContentDescription("In app, ", substring = true).assertExists()
+            assertThat(onAllNodes(hasContentDescription("% of collected", substring = true)).fetchSemanticsNodes())
+                .isEmpty()
+        }
     }
 
     @Test
@@ -416,12 +423,13 @@ class InsightsViewModelTest {
     }
 
     @Test
-    fun `the heat map has Monday to Saturday, Sunday only with a cell, and the hours present`() {
+    fun `the heat map has Monday to Saturday, Sunday only with a cell, and every hour from the first to the last`() {
         val (days, hours, counts) = heatGrid(listOf(InsightHeatCell(2, 14, 3), InsightHeatCell(1, 9, 7)))
         assertThat(days).containsExactly(1, 2, 3, 4, 5, 6).inOrder()
-        assertThat(hours).containsExactly(9, 14).inOrder()
-        assertThat(counts[0]).containsExactly(7, 0).inOrder()
-        assertThat(counts[1]).containsExactly(0, 3).inOrder()
+        assertThat(hours).containsExactly(9, 10, 11, 12, 13, 14).inOrder()
+        assertThat(counts[0]).containsExactly(7, 0, 0, 0, 0, 0).inOrder()
+        assertThat(counts[1]).containsExactly(0, 0, 0, 0, 0, 3).inOrder()
+        assertThat(heatGrid(emptyList()).second).isEmpty()
         assertThat(heatGrid(listOf(InsightHeatCell(7, 18, 1))).first).contains(7)
     }
 }

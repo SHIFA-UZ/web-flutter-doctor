@@ -144,7 +144,13 @@ class FinancesViewModel(
     init {
         viewModelScope.launch { clinics.state.collect { apply(it) } }
         viewModelScope.launch { FinancesFocus.pending.filterNotNull().collect(::focus) }
-        viewModelScope.launch { finances.changed.drop(1).collect { readCount() } }
+        // A count after a write never picks the tab: switching away would drop an open confirm sheet and its upload.
+        viewModelScope.launch {
+            finances.changed.drop(1).collect {
+                tabDecided = true
+                readCount()
+            }
+        }
     }
 
     /** [s]'s clinic for the page; [fromLink]: a link set the focus, else another clinic drops it (never asked there). */

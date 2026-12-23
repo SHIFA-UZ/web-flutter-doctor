@@ -87,11 +87,12 @@ import shifa.doctor.generated.resources.financesPeriod
 import shifa.doctor.generated.resources.financesRefundsCount
 import shifa.doctor.generated.resources.financesShareOfCollected
 import shifa.doctor.generated.resources.financesToApproveFoot
+import shifa.doctor.generated.resources.financesToApproveOther
 import shifa.doctor.generated.resources.financesWeekOf
 import shifa.doctor.generated.resources.ic_alert_circle_20
+import shifa.doctor.generated.resources.ic_card_22
 import shifa.doctor.generated.resources.ic_check_circle_20
-import shifa.doctor.generated.resources.ic_phone_20
-import shifa.doctor.generated.resources.ic_users_20
+import shifa.doctor.generated.resources.ic_clinic_22
 import shifa.doctor.generated.resources.other
 import shifa.doctor.generated.resources.paymentRefunded
 import shifa.doctor.generated.resources.retry
@@ -265,7 +266,7 @@ internal data class TileFigures(
     val value: String,
     val full: String,
     val count: Long,
-    val percent: Int = 0,
+    val percent: Int? = null, // null: the server sent no share (nothing collected), so none is printed
     val delta: String? = null,
     val deltaUp: Boolean = true,
     val elsewhere: String = "",
@@ -286,7 +287,7 @@ internal fun Insights.tiles(): List<TileFigures> {
         minor: Long,
         count: Long,
         percent: Int? = null,
-    ) = TileFigures(compactText(minor, c), moneyText(minor, c), count, percent ?: 0)
+    ) = TileFigures(compactText(minor, c), moneyText(minor, c), count, percent)
     return listOf(
         sums(collected.collectedMinor, collected.paymentCount).copy(delta = deltaText, deltaUp = (delta ?: 0) >= 0),
         sums(app.collectedMinor, app.paymentCount, app.sharePercent),
@@ -305,7 +306,9 @@ internal fun Insights.currencyOptions(): List<String> =
 internal fun heatGrid(cells: List<InsightHeatCell>): Triple<List<Int>, List<Int>, List<List<Int>>> {
     val valid = cells.filter { it.weekday in 1..7 && it.hour in 0..23 }
     val days = (1..6) + listOfNotNull(7.takeIf { valid.any { it.weekday == 7 } })
-    val hours = valid.map { it.hour }.distinct().sorted()
+    // Every hour between the first and the last, so a gap reads as a gap (empty cells are drawn).
+    val present = valid.map { it.hour }
+    val hours = if (present.isEmpty()) emptyList() else (present.min()..present.max()).toList()
     val visits = valid.associate { (it.weekday to it.hour) to it.paidVisits.toInt() }
     val counts = days.map { d -> hours.map { h -> visits[d to h] ?: 0 } }
     return Triple(days, hours, counts)
@@ -494,17 +497,17 @@ private fun Tiles(
         Tile(
             tr(Res.string.financesInApp),
             app,
-            Res.drawable.ic_phone_20,
+            Res.drawable.ic_card_22,
             KpiTone.Info,
-            trPlural(Res.plurals.financesShareOfCollected, app.count.toInt(), app.percent, app.count),
+            shareNote(app),
             cell,
         )
         Tile(
             tr(Res.string.financesAtClinic),
             clinic,
-            Res.drawable.ic_users_20,
+            Res.drawable.ic_clinic_22,
             KpiTone.Warn,
-            trPlural(Res.plurals.financesShareOfCollected, clinic.count.toInt(), clinic.percent, clinic.count),
+            shareNote(clinic),
             cell,
         )
         Tile(
@@ -513,11 +516,19 @@ private fun Tiles(
             Res.drawable.ic_alert_circle_20,
             KpiTone.Err,
             trPlural(Res.plurals.financesToApproveFoot, approve.count.toInt(), approve.count) +
-                approve.elsewhere.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty(),
+                approve.elsewhere.takeIf { it.isNotEmpty() }?.let {
+                    "\n" + tr(Res.string.financesToApproveOther, it)
+                }.orEmpty(),
             cell,
         )
     }
 }
+
+/** "{share}% of collected · {n} payments", or only the count when the server sent no share (never a false 0 %). */
+@Composable
+private fun shareNote(f: TileFigures): String =
+    f.percent?.let { trPlural(Res.plurals.financesShareOfCollected, f.count.toInt(), it, f.count) }
+        ?: trPlural(Res.plurals.financesPaymentsCount, f.count.toInt(), f.count)
 
 @Composable
 private fun Tile(

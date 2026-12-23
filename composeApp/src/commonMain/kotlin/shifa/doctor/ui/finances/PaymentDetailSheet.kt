@@ -11,9 +11,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,7 @@ import shifa.doctor.data.model.ApiException
 import shifa.doctor.data.model.MyClinic
 import shifa.doctor.data.model.PaymentDetail
 import shifa.doctor.data.model.RefundRow
+import shifa.doctor.data.model.patientDisplayId
 import shifa.doctor.data.tracking.Tracker
 import shifa.doctor.data.tracking.Tracking
 import shifa.doctor.generated.resources.Res
@@ -72,9 +75,9 @@ import shifa.doctor.generated.resources.financesServiceLabel
 import shifa.doctor.generated.resources.ic_download_16
 import shifa.doctor.generated.resources.ic_upload_16
 import shifa.doctor.generated.resources.patient
-import shifa.doctor.generated.resources.patientIdLabel
 import shifa.doctor.generated.resources.paymentRefunded
 import shifa.doctor.generated.resources.retry
+import shifa.doctor.scopedOwner
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
 import shifa.doctor.ui.theme.ShifaColors
@@ -299,11 +302,22 @@ internal fun PaymentDetailSheet(
             viewModel.downloaded(saver.saveFile(name, bytes).getOrNull())
         }
     }
+    // The refund step's store, above the host: a resize across 560 swaps the tray and the dialog and must not drop the
+    // step's key or its lock after a lost answer. A new one each time the step opens, cleared when it closes.
+    val refundOwner = remember(state.refunding) { scopedOwner() }
+    DisposableEffect(refundOwner) { onDispose { refundOwner.viewModelStore.clear() } }
     // The refund step closes only through its own Back: a scrim tap must not skip its lock.
     ShifaSheetHost(onClose, confirmHide = { !state.refunding }) {
         val payment = state.payment
         if (state.refunding && payment != null) {
-            RefundStep(clinic.clinicId, payment, viewModel::backFromRefund, viewModel::refunded, viewModel::forbidden)
+            RefundStep(
+                refundOwner,
+                clinic.clinicId,
+                payment,
+                viewModel::backFromRefund,
+                viewModel::refunded,
+                viewModel::forbidden,
+            )
         } else {
             PaymentDetailSheetContent(
                 state,
@@ -390,7 +404,7 @@ private fun Payment(
         style = ShifaTextStyles.subHeaderTitle(),
         color = if (p.status == "REFUNDED") ShifaColors.Text.Secondary else ShifaColors.Text.Primary,
     )
-    val patientId = p.patientId?.let { tr(Res.string.patientIdLabel, it) }
+    val patientId = p.patientId?.let { patientDisplayId(it) }
     Fact(tr(Res.string.patient), listOfNotNull(p.patientName, patientId).joinToString(" · "))
     Fact(tr(Res.string.financesColAppointment), historyTimeText(p.appointmentStartAt, zone))
     Fact(tr(Res.string.financesServiceLabel), p.serviceTitle)

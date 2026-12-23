@@ -59,7 +59,7 @@ class FinancesLabelsTest {
     }
 
     @Test
-    fun `a docx, a file over 10 MB and an unreadable file are refused, a pdf, jpg, jpeg and png pass`() {
+    fun `a docx, an empty file, a file over 10 MB and an unreadable file are refused, a pdf, jpg, jpeg and png pass`() {
         fun file(
             name: String,
             size: Int = 10,
@@ -68,6 +68,9 @@ class FinancesLabelsTest {
         assertThat(receiptProblem(file("a.docx"))).isEqualTo(Res.string.financesReceiptWrongType)
         assertThat(receiptProblem(file("a.pdf", 10 * 1024 * 1024 + 1))).isEqualTo(Res.string.financesReceiptTooLarge)
         assertThat(receiptProblem(file("a.pdf", failed = true))).isEqualTo(Res.string.financesReceiptFailed)
+        listOf("a.pdf", "b.jpg", "d.png").forEach {
+            assertThat(receiptProblem(file(it, size = 0))).isEqualTo(Res.string.financesReceiptWrongType)
+        }
         listOf("a.pdf", "b.JPG", "c.jpeg", "d.png").forEach { assertThat(receiptProblem(file(it))).isNull() }
         assertThat(file("d.png").toReceipt().mime).isEqualTo("image/png")
         assertThat(file("c.jpeg").toReceipt().mime).isEqualTo("image/jpeg")

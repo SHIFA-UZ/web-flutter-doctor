@@ -3123,6 +3123,7 @@
   "financesAllPayments": "Barcha to'lovlar",
   "financesKpiCollected": "Yig'ilgan",
   "financesKpiToApprove": "Tasdiqlash kerak",
+  "financesToApproveOther": "Boshqa valyutalar: {amounts}",
   "financesKpiVsPrevious": "oldingi davrga nisbatan",
   "financesChartOverTime": "Vaqt bo'yicha tushum",
   "financesChartByService": "Xizmatlar bo'yicha",

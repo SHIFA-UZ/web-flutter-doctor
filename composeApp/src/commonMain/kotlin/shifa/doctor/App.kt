@@ -306,7 +306,7 @@ private fun AppScreens() {
 
 private fun debugLink(open: () -> Unit): @Composable () -> Unit = { ShifaLink("Debug menu", open) }
 
-private fun scopedOwner() =
+internal fun scopedOwner() =
     object : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
     }

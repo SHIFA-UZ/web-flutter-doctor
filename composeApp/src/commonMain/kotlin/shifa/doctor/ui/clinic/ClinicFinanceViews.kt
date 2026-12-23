@@ -683,7 +683,7 @@ private fun ColumnScope.Ledger(
         val status = r.planSimplePaymentStatus?.uppercase()
         // Payable: a known plan, something still owed, and finance actions allowed (per visit, quirk 13).
         // Not while a lost payment's outcome is unread (the list must be read again first).
-        val canPay = canManage && r.treatmentPlanId != null && r.remainingMinor > 0 && state.unverified == null
+        val canPay = canManage && r.treatmentPlanId != null && r.remainingMinor > 0 && !state.locked(r.treatmentPlanId)
         val services = "${tr(Res.string.clinicLedgerColServices)}: ${r.services.size}"
         FinanceRow(
             ledgerDate(r, state.zone) + (r.doctorName?.let { " · $it" } ?: ""),
@@ -922,7 +922,7 @@ private fun ColumnScope.Installments(
     shown.forEach { r ->
         val status = r.status.uppercase()
         // A paid installment is final here (FIN-05: PAID rows locked); the others change through the menu.
-        val editable = canManage && status != "PAID" && state.unverified == null
+        val editable = canManage && status != "PAID" && !state.locked(r.treatmentPlanId)
         FinanceRow(
             listOfNotNull(
                 r.treatmentPlanTitle,

@@ -27,6 +27,7 @@ import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.financesConfirmed
 import shifa.doctor.stopAll
+import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.utils.Money
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -89,6 +90,7 @@ class ApprovalsViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher(scheduler))
 
     @After fun tearDown() {
+        unverifiedPayments.clear()
         created.stopAll()
         Dispatchers.resetMain()
     }
@@ -385,6 +387,62 @@ class ApprovalsViewModelTest {
         s = classToTest.state.value
         assertThat(s.unverified).isEmpty()
         assertThat(s.actionable(classToTest.rowOf(303))).isTrue()
+    }
+
+    @Test
+    fun `a visit left unverified by the panel or the visit screen stays off here until a read succeeded, and back`() {
+        val classToTest = vm()
+        unverifiedPayments += 303L // the panel closed its confirm sheet after an unknown outcome
+        unverifiedPayments += 999L // a visit this list does not show (another clinic's, say)
+        status = HttpStatusCode.InternalServerError
+        classToTest.load()
+        classToTest.idle()
+        assertThat(classToTest.state.value.actionable(classToTest.rowOf(303))).isFalse()
+        classToTest.confirm(classToTest.rowOf(303))
+        assertThat(classToTest.state.value.confirming).isNull()
+        status = HttpStatusCode.OK
+        classToTest.load()
+        classToTest.idle()
+        assertThat(classToTest.state.value.actionable(classToTest.rowOf(303))).isTrue()
+        assertThat(unverifiedPayments).containsExactly(999L) // only what the answer shows is lifted
+        unverifiedPayments.clear()
+        // The other way: an unknown outcome here locks the visit for the panel and the visit screen too.
+        classToTest.confirm(classToTest.rowOf(302))
+        hold = CompletableDeferred()
+        classToTest.closeSheets(unknownOutcome = true)
+        assertThat(unverifiedPayments).containsExactly(302L)
+        hold!!.complete(Unit)
+        hold = null
+        classToTest.idle()
+    }
+
+    @Test
+    fun `load more lifts the shared lock of a visit its page shows`() {
+        last = false
+        val classToTest = vm()
+        unverifiedPayments += 304L
+        classToTest.load()
+        classToTest.idle()
+        assertThat(unverifiedPayments).containsExactly(304L) // not on page 0: still locked
+        classToTest.more()
+        classToTest.idle()
+        assertThat(unverifiedPayments).isEmpty()
+    }
+
+    @Test
+    fun `a read after a 403 starts without the no-access flag, and only a new 403 sets it again`() {
+        status = HttpStatusCode.Forbidden
+        error = """{"status":403,"code":"FORBIDDEN"}"""
+        val classToTest = vm()
+        assertThat(classToTest.state.value.forbidden).isTrue()
+        status = HttpStatusCode.OK
+        hold = CompletableDeferred()
+        classToTest.load()
+        assertThat(classToTest.state.value.forbidden).isFalse() // the tab reads again on showing before it watches
+        hold!!.complete(Unit)
+        hold = null
+        classToTest.idle()
+        assertThat(classToTest.state.value.forbidden).isFalse()
     }
 
     @Test
