@@ -229,6 +229,26 @@ only as `amount_bucket`. Screens `finances`, `finances_insights`, `finances_appr
 - A doctor who left the clinic cannot be chosen in the History and Insights doctor filters (the roster lists today's
   members); their payments still show unfiltered (plan O19).
 
+## Owner decisions of 2026-12-23 (the user's calls)
+
+- **Refund owed is shown.** `Refund owed` (`financesRefundOwed`) in the warning tone: on the calendar row and in the
+  appointment panel from the visit's `refundRequired`; on History rows (beside the channel on a phone, under the status
+  in the wide table) and beside the status in the payment detail from the payment's `refundDue`. The way to the refund
+  is "To payment" and the detail's "Refund payment". The backend leaves cancelled visits out of the calendar, so a paid
+  visit that was cancelled shows the label in Finances, not on a calendar row. Not in the design.
+- **One period order** for History and Insights (`periods` in `FinancesLabels.kt`), shortest first: This month, Last 30
+  days, 3 months, 6 months; History ends with All time. Defaults unchanged (History: all, Insights: 3 months).
+- **The change figure on the Collected tile is empty**, never 0 %, when nothing was collected before or the change is
+  beyond ±999 % (`deltaPercent` null).
+- **A full UZS refund includes the tiyin** (unchanged; `RefundViewModelTest` pins the request).
+- **Approve payment from every way a visit opens.** Calendar, clinic schedule, Home, notifications and Finances open the
+  panel on a cached calendar row, which carries the server's payment facts. A row built without them (a plan's visit)
+  makes the panel read `GET appointments/{id}` and merge the payment fields. The visit screen offers "Approve payment"
+  with the same sheet, also on a completed visit; after an unknown outcome it shows the panel's warning with Retry
+  (`unverifiedPayments` is shared by both). The server still decides: no role, status or date rule in the app.
+- Screenshots: `RefundOwed_history`, `RefundOwed_historyWide`, `RefundOwed_detail`, `Calendar_refundOwed`,
+  `Calendar_refundOwedDetails`, `Calendar_appointmentPanelRefundOwed`, `Visit_approvePayment`.
+
 ## Tests
 
 `FinancesRepositoryTest`, `FinancesModelsTest`, `FinancesLabelsTest`, `FinancesViewModelTest`,
