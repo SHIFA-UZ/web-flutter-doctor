@@ -335,6 +335,30 @@ These replace what DOC-3, DOC-4 and DOC-6 above and the `DaFinance` board show.
   `ConfirmPayment_wideRu`, `RefundOwed_history`, `RefundOwed_historyWide`, `Calendar_appointmentPanelPayInClinic`,
   `Calendar_appointmentPanelNotCollected`, `Visit_approvePayment`. `ApprovalsBannerTest` pins the banner timer rule.
 
+## Owner decisions of 2026-12-24, detail, Insights, safety, kit (FIN-D5b, the user's calls; the boards show the old look)
+
+- **Payment detail actions.** A payment that owes a refund (`refundDue`) has "Refund payment" as its first, filled
+  (destructive) action, "Open appointment" secondary (on the web the filled Refund leads the dialog's button row).
+  With nothing owed, "Open appointment" is secondary too and Refund keeps its quiet destructive style.
+- **The channel once.** The detail's chip row has no channel tag; the subtitle and the "Paid in app / at the clinic"
+  fact line say it.
+- **Insights.** To approve is a warning (`KpiTone.Warn`, `ic_clock_18`), not an error. "By service" and "By doctor"
+  print full amounts (`moneyText`); the tiles, the chart axes and the donut centre stay compact.
+- **No "0 UZS" for money that exists.** `Money.format` prints less than half a sum with its tiyin ("0.30 UZS"), so
+  the refund step's button, summary and chip name the exact amount `allLeft` sends, and the ledger's "pay in full"
+  the amount it sends; every other amount keeps whole sums.
+- **The visit plan's End payment** uses the shared plan lock: the plan is in `unverifiedPlans` (the ledger and the
+  plan's detail send nothing for it) from the moment End sends until the outcome is known, so also after a lost answer
+  or a call cut off mid-send; a plan locked by another entry's lost answer sends no payment: End reads the plan (a
+  fresh read lifts the lock, as elsewhere) and says `paymentOutcomeUnknown`, and the next End sends.
+- **Insights after a 403** reads again when the tab is shown again (as Approvals already did), so a role given back
+  is seen; the page's own no-access flag is a FIN-D5a file (see below).
+- **Kit.** `ShifaPrimaryButton` (and its destructive form) draws the `.sh-press:focus-visible` ring (2 wide, 2
+  outside, `Border.Focus`) while it has the keyboard focus; unfocused it is unchanged.
+- Not done here: a 403 on the confirm sheet's receipt upload, the no-access state on reopening Finances (both in files
+  of package FIN-D5a), and the pull-to-refresh disc after a wheel scroll (Material 3's, no app wrapper; see above).
+- Screenshots: `PaymentDetail_*`, `RefundOwed_detail`, `RefundOwed_detailWide` (new), `Insights_*`.
+
 ## Tests
 
 `FinancesRepositoryTest`, `FinancesModelsTest`, `FinancesLabelsTest`, `FinancesViewModelTest`,

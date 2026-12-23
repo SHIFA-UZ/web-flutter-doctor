@@ -124,6 +124,19 @@ internal fun PaymentDetailWidePreview() =
         }
     }
 
+// FIN-D5b: an owed refund is the filled action, first in the dialog's row.
+@Preview(widthDp = 560, heightDp = 960)
+@Composable
+internal fun PaymentDetailRefundOwedWidePreview() =
+    PreviewTheme {
+        CompositionLocalProvider(LocalWideLayout provides true, LocalSheetDocked provides false) {
+            Box(Modifier.padding(ShifaSpacing.Inset.Lg).widthIn(max = ShifaDimens.Layout.DialogMax)) {
+                val owed = clinicPayment.copy(refundDue = true)
+                Sheet(PaymentDetailUiState("PAY-102", "Asia/Tashkent", owed, loading = false))
+            }
+        }
+    }
+
 @Preview(widthDp = 402, heightDp = 874)
 @Composable
 internal fun PaymentDetailRefundOwedPreview() =

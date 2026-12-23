@@ -4,7 +4,8 @@ import kotlin.math.abs
 
 /**
  * The one money formatter (CORE-09; flow 09 README "Money formatting", 09 §8). Amounts are integers in minor units
- * (1/100) with a currency code. UZS shows whole units, never tiyin: "1 250 000 UZS". Other currencies show two
+ * (1/100) with a currency code. UZS shows whole units, not tiyin: "1 250 000 UZS"; only less than half a sum shows
+ * its tiyin ("0.30 UZS"), since a rounded "0 UZS" would hide money that exists (FIN-D5b). Other currencies show two
  * decimals: "1 250.50 USD". Thousands are grouped with a narrow no-break space (the spec's thin space, but one a line
  * can't break inside); the currency follows after a no-break space. Zero is "0 UZS"; "—" is for "no value", not here.
  */
@@ -23,8 +24,8 @@ object Money {
         val whole = abs(minor / 100)
         val cents = abs(minor % 100)
         val number =
-            if (code == "UZS") {
-                group(if (cents >= 50) whole + 1 else whole) // tiyin are never shown: round to the nearest sum
+            if (code == "UZS" && (whole > 0 || cents == 0L || cents >= 50)) {
+                group(if (cents >= 50) whole + 1 else whole) // tiyin are not shown: round to the nearest sum
             } else {
                 "${group(whole)}.${cents.toString().padStart(2, '0')}"
             }

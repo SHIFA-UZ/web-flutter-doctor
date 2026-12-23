@@ -8,12 +8,16 @@ class MoneyTest {
     private val n = ' '
 
     @Test
-    fun `UZS is whole sums, grouped, tiyin never shown`() {
+    fun `UZS is whole sums, grouped, tiyin only below half a sum`() {
         assertThat(Money.format(125_000_000, "UZS")).isEqualTo("1${g}250${g}000${n}UZS")
         assertThat(Money.format(15_000_000, "uzs")).isEqualTo("150${g}000${n}UZS") // dev's consultationPriceMinor
         assertThat(Money.format(0, "UZS")).isEqualTo("0${n}UZS")
         assertThat(Money.format(-45_000_000, "UZS")).isEqualTo("−450${g}000${n}UZS")
         assertThat(Money.format(149, "UZS")).isEqualTo("1${n}UZS")
+        // Less than half a sum would read "0 UZS" for money that exists: its tiyin are shown (FIN-D5b).
+        assertThat(Money.format(30, "UZS")).isEqualTo("0.30${n}UZS")
+        assertThat(Money.format(-5, "UZS")).isEqualTo("\u22120.05${n}UZS")
+        assertThat(Money.format(50, "UZS")).isEqualTo("1${n}UZS")
         assertThat(Money.format(Long.MAX_VALUE, "UZS")).doesNotContain("\u2212") // no overflow into a sign
         assertThat(
             Money.format(Long.MIN_VALUE, "USD"),

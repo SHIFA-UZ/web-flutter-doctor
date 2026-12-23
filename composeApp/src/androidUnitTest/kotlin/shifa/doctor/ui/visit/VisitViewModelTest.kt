@@ -46,6 +46,7 @@ import shifa.doctor.generated.resources.recordingAlreadyProcessing
 import shifa.doctor.generated.resources.summaryNotSaved
 import shifa.doctor.stopAll
 import shifa.doctor.ui.calendar.unverifiedPayments
+import shifa.doctor.ui.clinic.unverifiedPlans
 import shifa.doctor.ui.finances.SheetOutcome
 
 class VisitViewModelTest {
@@ -185,6 +186,7 @@ class VisitViewModelTest {
 
     @After fun tearDown() {
         unverifiedPayments -= 7L
+        unverifiedPlans.clear() // a lost plan payment locks its plan for every entry
         created.stopAll()
         Dispatchers.resetMain()
     }

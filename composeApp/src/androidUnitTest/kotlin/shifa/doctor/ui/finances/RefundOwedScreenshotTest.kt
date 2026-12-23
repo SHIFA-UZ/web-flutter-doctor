@@ -21,4 +21,9 @@ class RefundOwedScreenshotTest {
 
     @Test
     fun detail() = captureRoboImage("screenshots/RefundOwed_detail.png") { PaymentDetailRefundOwedPreview() }
+
+    @Test
+    @Config(qualifiers = "w560dp-h960dp-mdpi")
+    fun detailWide() =
+        captureRoboImage("screenshots/RefundOwed_detailWide.png") { PaymentDetailRefundOwedWidePreview() }
 }

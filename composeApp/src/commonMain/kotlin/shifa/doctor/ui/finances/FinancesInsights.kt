@@ -38,7 +38,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
@@ -88,10 +90,10 @@ import shifa.doctor.generated.resources.financesShareOfCollected
 import shifa.doctor.generated.resources.financesToApproveFoot
 import shifa.doctor.generated.resources.financesToApproveOther
 import shifa.doctor.generated.resources.financesWeekOf
-import shifa.doctor.generated.resources.ic_alert_circle_20
 import shifa.doctor.generated.resources.ic_card_22
 import shifa.doctor.generated.resources.ic_check_circle_20
 import shifa.doctor.generated.resources.ic_clinic_22
+import shifa.doctor.generated.resources.ic_clock_18
 import shifa.doctor.generated.resources.other
 import shifa.doctor.generated.resources.paymentRefunded
 import shifa.doctor.generated.resources.retry
@@ -323,7 +325,11 @@ internal fun InsightsTab(
     // One view model per clinic: coming back to the tab keeps the filters and the figures.
     val vm = viewModel(key = "finances-insights-${clinic.clinicId}") { InsightsViewModel(clinic) }
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state.forbidden) { if (state.forbidden) host.noAccess() }
+    LaunchedEffect(vm) {
+        // A 403 of an earlier showing: read again first (access may be back), then watch for a new one (as Approvals).
+        if (vm.state.value.forbidden) vm.load()
+        vm.state.map { it.forbidden }.distinctUntilChanged().collect { if (it) host.noAccess() }
+    }
     InsightsScreenContent(
         state,
         InsightsActions(
@@ -514,8 +520,9 @@ private fun Tiles(
         Tile(
             tr(Res.string.financesKpiToApprove),
             approve,
-            Res.drawable.ic_alert_circle_20,
-            KpiTone.Err,
+            // Waiting, not wrong (FIN-D5b, the owner's call): the warning tone and a clock.
+            Res.drawable.ic_clock_18,
+            KpiTone.Warn,
             trPlural(Res.plurals.financesToApproveFoot, approve.count.toInt(), approve.count) +
                 approve.elsewhere.takeIf { it.isNotEmpty() }?.let {
                     "\n" + tr(Res.string.financesToApproveOther, it)
@@ -683,7 +690,7 @@ private fun ByService(
             BarRow(
                 it.serviceTitle ?: tr(Res.string.bookingServiceNone),
                 trPlural(Res.plurals.financesPaymentsCount, it.paymentCount.toInt(), it.paymentCount),
-                compactText(it.collectedMinor, c),
+                moneyText(it.collectedMinor, c),
                 listOf(it.appCollectedMinor, it.clinicCollectedMinor),
             )
         } +
@@ -692,7 +699,7 @@ private fun ByService(
                 BarRow(
                     tr(Res.string.other),
                     trPlural(Res.plurals.financesPaymentsCount, s.otherPaymentCount.toInt(), s.otherPaymentCount),
-                    compactText(s.otherCollectedMinor, c),
+                    moneyText(s.otherCollectedMinor, c),
                     emptyList(),
                 ).takeIf { s.otherPaymentCount > 0 },
             )
@@ -733,7 +740,7 @@ private fun ByDoctor(
                     it.paymentCount.toInt(),
                     it.paymentCount,
                 ),
-            compactText(it.collectedMinor, c),
+            moneyText(it.collectedMinor, c),
         )
     }
     if (other) {
@@ -741,7 +748,7 @@ private fun ByDoctor(
             ShifaColors.Chart.Grid,
             tr(Res.string.other),
             trPlural(Res.plurals.financesPaymentsCount, d.otherPaymentCount.toInt(), d.otherPaymentCount),
-            compactText(d.otherCollectedMinor, c),
+            moneyText(d.otherCollectedMinor, c),
         )
     }
 }

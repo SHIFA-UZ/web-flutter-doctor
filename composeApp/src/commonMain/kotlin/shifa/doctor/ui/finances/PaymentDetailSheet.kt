@@ -90,7 +90,6 @@ import shifa.doctor.ui.widgets.ShifaPrimaryButton
 import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaSheetHost
 import shifa.doctor.ui.widgets.ShifaSkeleton
-import shifa.doctor.ui.widgets.ShifaTag
 import shifa.doctor.ui.widgets.ShifaTertiaryButton
 import shifa.doctor.ui.widgets.ShifaTray
 import shifa.doctor.ui.widgets.StatusBadge
@@ -404,7 +403,6 @@ private fun Payment(
     ) {
         StatusBadge(statusLabel(p.status, p.channel), tone = statusTone(p.status))
         if (p.refundDue) RefundOwedBadge()
-        p.channel?.let { ShifaTag(channelLabel(it)) }
     }
     Text(
         moneyText(p.amountMinor, p.currency),
@@ -440,7 +438,9 @@ private fun Actions(
     val wide = LocalWideLayout.current
     val full = if (wide) Modifier else Modifier.fillMaxWidth()
     val open: @Composable () -> Unit = {
-        if (p.appointmentId != null) ShifaPrimaryButton(tr(Res.string.financesOpenAppointment), onOpenAppointment, full)
+        if (p.appointmentId != null) {
+            ShifaSecondaryButton(tr(Res.string.financesOpenAppointment), onOpenAppointment, full)
+        }
     }
     val receipt: @Composable () -> Unit = {
         if (state.offersDownload) {
@@ -469,8 +469,18 @@ private fun Actions(
             }
         }
     }
+    // A refund owed (FIN-D5b, the owner's call) makes Refund the filled main action; else it stays quiet.
+    val owed = p.refundDue && state.offersRefund
     val refund: @Composable () -> Unit = {
-        if (state.offersRefund) {
+        if (owed) {
+            ShifaPrimaryButton(
+                tr(Res.string.financesRefundPayment),
+                onRefund,
+                full,
+                enabled = state.refundEnabled,
+                destructive = true,
+            )
+        } else if (state.offersRefund) {
             ShifaTertiaryButton(
                 tr(Res.string.financesRefundPayment),
                 onRefund,
@@ -481,22 +491,24 @@ private fun Actions(
         }
     }
     if (wide) {
-        // Web (design B7): the receipt and the appointment on the right; Refund under them on the left (the dialog is
-        // too narrow for all three on one line).
+        // Web (design B7): the receipt and the appointment on the right, an owed Refund first; a quiet Refund under
+        // them on the left (the dialog is too narrow for all three on one line).
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(ShifaSize.S8, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(ShifaSize.S8),
         ) {
+            if (owed) refund()
             receipt()
             open()
         }
-        refund()
+        if (!owed) refund()
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S8)) {
+            if (owed) refund()
             open()
             receipt()
-            refund()
+            if (!owed) refund()
         }
     }
 }

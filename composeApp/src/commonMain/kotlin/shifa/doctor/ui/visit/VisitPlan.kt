@@ -33,8 +33,10 @@ import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentPlanApplyFailed
 import shifa.doctor.generated.resources.appointmentPlanLoadFailed
 import shifa.doctor.generated.resources.appointmentPlanPaymentFailed
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
 import shifa.doctor.generated.resources.paymentOverOutstanding
 import shifa.doctor.generated.resources.plansLoadFailed
+import shifa.doctor.ui.clinic.unverifiedPlans
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.utils.Money
 
@@ -322,7 +324,20 @@ class VisitPlan(
         val clinic = s.clinicId ?: return Res.string.appointmentPlanPaymentFailed
         val currency = s.currency ?: return Res.string.appointmentPlanPaymentFailed
         val minor = s.amountMinor?.takeIf { it > 0 } ?: return Res.string.appointmentPlanPaymentFailed
+        // A payment of this plan with an unknown outcome elsewhere (the ledger, the plan's detail): no new one is sent.
+        // The plan is read instead; a fresh read lifts the lock, as it does there, and the next End may send.
+        if (s.attempt == null && id in unverifiedPlans) {
+            reads++
+            plans.detail(id).onSuccess { d ->
+                unverifiedPlans -= id
+                _state.update { it.copy(detail = d, totalsStale = false) }
+            }
+            return Res.string.paymentOutcomeUnknown
+        }
         val attempt = s.attempt ?: PaymentAttempt(minor, s.method, s.overRefused)
+        // The plan stays locked for the ledger and its detail while this payment is sent and as long as its outcome is
+        // unknown (the attempt is kept); a call cut off mid-send (the visit left) keeps the lock too.
+        unverifiedPlans += id
         _state.update { it.copy(attempt = attempt) }
         finance.recordPayment(
             clinic,
@@ -337,12 +352,16 @@ class VisitPlan(
             attempt.key,
         ).getOrElse { e ->
             // A clear refusal (a 4xx) recorded nothing: the amount and the plan are free again to change or clear.
-            if (e.refusedForSure) _state.update { it.copy(attempt = null, overRefused = e.overOutstanding) }
+            if (e.refusedForSure) {
+                _state.update { it.copy(attempt = null, overRefused = e.overOutstanding) }
+                unverifiedPlans -= id
+            }
             if (e.overOutstanding) return Res.string.paymentOverOutstanding
             return e.toMoneyWriteMessage(Res.string.appointmentPlanPaymentFailed)
         }
         // The new paid and outstanding for the card and the summary; never computed here when they can't be read. A
         // read of the plan started before the payment is dropped (it would bring back the totals from before it).
+        unverifiedPlans -= id
         reads++
         val fresh = plans.detail(id).getOrNull()
         _state.update {

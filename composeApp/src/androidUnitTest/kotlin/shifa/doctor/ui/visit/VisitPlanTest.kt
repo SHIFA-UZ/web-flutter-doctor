@@ -27,6 +27,7 @@ import shifa.doctor.generated.resources.appointmentPlanPaymentFailed
 import shifa.doctor.generated.resources.paymentOutcomeUnknown
 import shifa.doctor.generated.resources.paymentOverOutstanding
 import shifa.doctor.generated.resources.plansLoadFailed
+import shifa.doctor.ui.clinic.unverifiedPlans
 
 class VisitPlanTest {
     private val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -40,6 +41,9 @@ class VisitPlanTest {
     // The Idempotency-Key of every payment POST; the keys whose payment the server saved (a repeat replays it).
     private val payKeys = java.util.concurrent.CopyOnWriteArrayList<String?>()
     private val savedKeys = java.util.concurrent.CopyOnWriteArraySet<String?>()
+
+    // Whether the plan was locked for the ledger and its detail ([unverifiedPlans]) while each payment was sent.
+    private val lockedWhileSent = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
 
     private fun summary(
         id: Long,
@@ -87,6 +91,7 @@ class VisitPlanTest {
                 path == "clinics/2/finance/payments" -> {
                     val key = req.headers["Idempotency-Key"]
                     payKeys += key
+                    lockedWhileSent += 5L in unverifiedPlans
                     when {
                         // The backend's filter: a key whose payment was saved answers that again, saves nothing.
                         key in savedKeys -> ok("{}")
@@ -106,7 +111,10 @@ class VisitPlanTest {
     private val scheduler = TestCoroutineScheduler()
     private val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(scheduler))
 
-    @After fun tearDown() = scope.cancel()
+    @After fun tearDown() {
+        scope.cancel()
+        unverifiedPlans.clear() // shared by every plan payment entry
+    }
 
     private fun settle(check: () -> Boolean) {
         repeat(300) {
@@ -266,6 +274,36 @@ class VisitPlanTest {
         assertThat(classToTest.state.value.hasPending).isFalse()
         classToTest.select(6)
         assertThat(classToTest.state.value.selectedId).isEqualTo(6L)
+    }
+
+    @Test
+    fun `the plan is locked for the ledger and its detail while sent and until a lost answer is known`() {
+        val classToTest = opened()
+        classToTest.amount("150 000")
+        payStatus = HttpStatusCode.GatewayTimeout
+        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.paymentOutcomeUnknown)
+        assertThat(unverifiedPlans).contains(5L)
+        payStatus = HttpStatusCode.OK
+        assertThat(runBlocking { classToTest.recordPayment() }).isNull()
+        assertThat(unverifiedPlans).doesNotContain(5L)
+        assertThat(lockedWhileSent).containsExactly(true, true)
+    }
+
+    @Test
+    fun `a plan locked by another entry's lost answer sends no payment until a read of the plan`() {
+        val classToTest = opened()
+        classToTest.amount("150 000")
+        unverifiedPlans += 5L
+        detailStatus = HttpStatusCode.InternalServerError
+        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.paymentOutcomeUnknown)
+        assertThat(unverifiedPlans).contains(5L)
+        detailStatus = HttpStatusCode.OK
+        assertThat(runBlocking { classToTest.recordPayment() }).isEqualTo(Res.string.paymentOutcomeUnknown)
+        assertThat(writes().count { it.contains("payments") }).isEqualTo(0)
+        // The read lifted the lock: the next End sends the payment.
+        assertThat(unverifiedPlans).doesNotContain(5L)
+        assertThat(runBlocking { classToTest.recordPayment() }).isNull()
+        assertThat(writes().count { it.contains("payments") }).isEqualTo(1)
     }
 
     @Test
