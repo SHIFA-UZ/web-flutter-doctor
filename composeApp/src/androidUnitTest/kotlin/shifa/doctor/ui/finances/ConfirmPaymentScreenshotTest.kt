@@ -15,6 +15,11 @@ class ConfirmPaymentScreenshotTest {
     @Test
     fun sheet() = captureRoboImage("screenshots/ConfirmPayment_sheet.png") { ConfirmPaymentSheetPreview() }
 
+    // A 390 phone in Russian: the method chips wrap, "Банковский перевод" is whole (D2).
+    @Test
+    @Config(qualifiers = "ru-w390dp-h874dp-xhdpi")
+    fun sheetRu() = captureRoboImage("screenshots/ConfirmPayment_sheetRu.png") { ConfirmPaymentSheetPreview() }
+
     @Test
     fun errors() = captureRoboImage("screenshots/ConfirmPayment_errors.png") { ConfirmPaymentErrorsPreview() }
 

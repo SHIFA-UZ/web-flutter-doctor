@@ -489,7 +489,7 @@ internal fun HistoryScreenContent(
                     .padding(bottom = if (wide) ShifaSpacing.Inset.Lg else ShifaSize.S120),
                 verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
             ) {
-                Filters(state, actions, wide)
+                Filters(state, actions, table)
                 state.focusRef?.let { ref ->
                     Column {
                         InfoNote(tr(Res.string.financesHistoryFocus, payRef(ref)))
@@ -548,12 +548,15 @@ private fun Body(
     }
 }
 
-/** Search and the four filters: in one line when wide, the search over two pairs on a phone. */
+/**
+ * Search and the four filters: in one line beside the table; on the cards (a phone, and below 1100 on the web) the
+ * search over two pairs, so the values (a roster's doctor name too) have the room a row of four would cut.
+ */
 @Composable
 private fun Filters(
     state: HistoryUiState,
     actions: HistoryActions,
-    wide: Boolean,
+    table: Boolean,
 ) {
     // Which dropdown is open (one at a time).
     val open = remember { mutableStateOf<Int?>(null) }
@@ -618,7 +621,7 @@ private fun Filters(
             },
         )
     Column(verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Md)) {
-        if (wide) {
+        if (table) {
             Row(horizontalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Md)) {
                 search(Modifier.weight(2f))
                 filters.forEach { it(Modifier.weight(1f)) }

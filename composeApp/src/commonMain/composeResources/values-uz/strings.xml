@@ -1415,8 +1415,8 @@
     <string name="financesGroupMeta">%1$s · %2$s</string>
     <string name="financesHeatFewer">Kamroq</string>
     <string name="financesHeatMore">Ko'proq</string>
-    <string name="financesHintTooEarly">Qabul kunidan boshlab to'langan deb belgilash mumkin</string>
-    <string name="financesHintVisitEnded">Qabul tugadi · to'langan deb belgilanmagan</string>
+    <string name="financesHintTooEarly">To'lovni qabul kunidan boshlab tasdiqlash mumkin</string>
+    <string name="financesHintVisitEnded">Qabul tugadi · to'lov tasdiqlanmagan</string>
     <string name="financesHistoryEmptyBody">Boshqa so'rovni sinang yoki filtrlarni tozalang.</string>
     <string name="financesHistoryEmptyTitle">To'lovlar topilmadi</string>
     <string name="financesHistoryFocus">Qabuldan ochilgan %1$s to'lovi ko'rsatilmoqda.</string>

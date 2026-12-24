@@ -1415,8 +1415,8 @@
     <string name="financesGroupMeta">%1$s · %2$s</string>
     <string name="financesHeatFewer">Fewer</string>
     <string name="financesHeatMore">More</string>
-    <string name="financesHintTooEarly">Can be marked as paid from the visit day</string>
-    <string name="financesHintVisitEnded">Visit ended · not marked as paid</string>
+    <string name="financesHintTooEarly">Payment can be confirmed from the visit day</string>
+    <string name="financesHintVisitEnded">Visit ended · payment not confirmed</string>
     <string name="financesHistoryEmptyBody">Try another search or clear the filters.</string>
     <string name="financesHistoryEmptyTitle">No payments found</string>
     <string name="financesHistoryFocus">Showing payment %1$s, opened from an appointment.</string>

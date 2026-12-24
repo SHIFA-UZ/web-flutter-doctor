@@ -30,6 +30,11 @@ class HistoryScreenshotTest {
     @Config(qualifiers = "w840dp-h960dp-mdpi")
     fun listMid() = captureRoboImage("screenshots/History_listMid.png") { HistoryListWidePreview() }
 
+    // The cards' filters: the search alone, the dropdowns in pairs, every Russian value whole (D1).
+    @Test
+    @Config(qualifiers = "ru-w840dp-h960dp-mdpi")
+    fun listMidRu() = captureRoboImage("screenshots/History_listMidRu.png") { HistoryListWidePreview() }
+
     @Test
     fun none() = captureRoboImage("screenshots/History_none.png") { HistoryNonePreview() }
 

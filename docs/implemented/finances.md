@@ -365,6 +365,16 @@ These replace what DOC-3, DOC-4 and DOC-6 above and the `DaFinance` board show.
   `Refund_*` and `Insights_*` recorded with the new wording. A 403 drops the rows Approvals and History hold, and a
   403 while a confirm sheet is open locks that visit until a read (the sheet leaves with the tab). An amount longer
   than 15 characters ("100 000 000 UZS") keeps the plain "Confirm payment" label: it could not wrap in the dialog.
+- FIN-D5d (2026-12-24, browser run 3): History's cards layout puts the search on its own row and the four dropdowns
+  under it in pairs, at every width below the table (the table keeps its one row), so no Russian or Uzbek value is cut;
+  a row of four was left out because a roster's doctor name would be cut there. The confirm sheet's method chips wrap
+  (`FlowRow`) instead of scrolling off a phone. The kit's focus ring shows only after keyboard input:
+  `trackKeyboardInput()` (on the app root, `ShifaSheetHost` and the date picker, each window gets its own events) sets
+  it on Tab, an arrow, Enter or Space and clears it on a pointer press (and a sheet's scrim); focus
+  itself is untouched. Approvals hints use the one verb ("Visit ended · payment not confirmed", "Payment can be
+  confirmed from the visit day"); a finance change made elsewhere (the appointment panel's confirm) removes the page's
+  success banner; the no-match state has one "Clear filters". Goldens `History_listMidRu`, `ConfirmPayment_sheetRu`
+  (new), `History_listMid` and every `Approvals_*` with a hint or the filter row.
 
 ## Tests
 

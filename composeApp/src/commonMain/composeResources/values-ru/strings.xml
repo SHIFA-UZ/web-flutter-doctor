@@ -1415,8 +1415,8 @@
     <string name="financesGroupMeta">%1$s · %2$s</string>
     <string name="financesHeatFewer">Меньше</string>
     <string name="financesHeatMore">Больше</string>
-    <string name="financesHintTooEarly">Можно отметить как оплаченный начиная с дня приёма</string>
-    <string name="financesHintVisitEnded">Приём завершён · не отмечен как оплаченный</string>
+    <string name="financesHintTooEarly">Оплату можно подтвердить начиная с дня приёма</string>
+    <string name="financesHintVisitEnded">Приём завершён · оплата не подтверждена</string>
     <string name="financesHistoryEmptyBody">Измените запрос или сбросьте фильтры.</string>
     <string name="financesHistoryEmptyTitle">Оплаты не найдены</string>
     <string name="financesHistoryFocus">Показана оплата %1$s, открытая из приёма.</string>

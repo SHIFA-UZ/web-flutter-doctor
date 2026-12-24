@@ -324,6 +324,20 @@ class ApprovalsViewModelTest {
     }
 
     @Test
+    fun `a confirm from another place removes the banner of an earlier confirm here and its receipt warning, the own confirm keeps it`() {
+        val classToTest = vm()
+        classToTest.confirm(classToTest.rowOf(303))
+        repo.touch() // this page's own confirm counts before its banner comes
+        classToTest.confirmed(PaymentConfirmed("PAY-131", receiptFailed = true), "P303")
+        classToTest.idle()
+        assertThat(classToTest.state.value.successRef).isEqualTo("PAY-131")
+        repo.touch() // the appointment panel confirms another visit
+        settle { classToTest.state.value.success == null }
+        assertThat(classToTest.state.value.successRef).isNull()
+        assertThat(classToTest.state.value.receiptWarning).isFalse()
+    }
+
+    @Test
     fun `a confirmed or already paid visit stays off until the reload succeeded`() {
         val classToTest = vm()
         classToTest.confirm(classToTest.rowOf(303))

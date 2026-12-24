@@ -41,8 +41,16 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -104,7 +112,7 @@ fun ShifaPrimaryButton(
         maxLines = maxLines,
         modifier =
             modifier
-                .focusRing(focused)
+                .focusRing(focused && keyboardInput)
                 .clip(ShifaRadius.ControlMd)
                 .background(bg)
                 .pointerHoverIcon(
@@ -118,6 +126,41 @@ fun ShifaPrimaryButton(
                 ),
     )
 }
+
+/**
+ * Whether the last input was a key that moves or presses (Tab, an arrow, Enter, Space) and not a pointer press, as the
+ * browser's `:focus-visible`: focus that comes back to a button after a mouse-only flow shows no ring. Fed by
+ * [trackKeyboardInput] (and a sheet's scrim, `ShifaSheetHost`).
+ */
+internal var keyboardInput by mutableStateOf(false)
+
+private val keyboardKeys =
+    setOf(
+        Key.Tab,
+        Key.DirectionUp,
+        Key.DirectionDown,
+        Key.DirectionLeft,
+        Key.DirectionRight,
+        Key.Enter,
+        Key.NumPadEnter,
+        Key.Spacebar,
+    )
+
+/**
+ * Watches a window's keys and pointer presses for [keyboardInput], passing both on untouched. On the app's root and on
+ * each window the kit opens (sheets, dialogs, the date picker): a window gets its own key and pointer events.
+ */
+fun Modifier.trackKeyboardInput(): Modifier =
+    onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown && it.key in keyboardKeys) keyboardInput = true
+        false
+    }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) keyboardInput = false
+            }
+        }
+    }
 
 /**
  * `outline: size-2 solid border-focus; outline-offset: size-2`: drawn outside the button while [focused], so the

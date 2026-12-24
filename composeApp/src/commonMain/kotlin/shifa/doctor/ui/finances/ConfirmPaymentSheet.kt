@@ -1,15 +1,14 @@
 package shifa.doctor.ui.finances
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -570,6 +569,7 @@ private fun FieldError(text: String) = Text(text, style = ShifaTextStyles.metaSm
 private fun FieldLabel(text: String) =
     Text(text, style = ShifaTextStyles.kpiLabel(), color = ShifaColors.Text.Secondary)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConfirmPaymentContent(
     state: ConfirmPaymentUiState,
@@ -642,9 +642,10 @@ internal fun ConfirmPaymentContent(
         )
         Column(Modifier.bringIntoViewRequester(methodView), verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
             FieldLabel(tr(Res.string.financesPaidWith))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
+            // Wrapped, not scrolled: a long Russian chip ("Банковский перевод") is never cut at the edge (D2).
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(ShifaSize.S6),
+                verticalArrangement = Arrangement.spacedBy(ShifaSize.S6),
             ) {
                 DESK_METHODS.forEach {
                         m ->

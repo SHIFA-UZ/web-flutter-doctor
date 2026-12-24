@@ -7,6 +7,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -49,6 +50,7 @@ fun ShifaDatePickerDialog(
         )
     DatePickerDialog(
         onDismissRequest = { onPick(null) },
+        modifier = Modifier.trackKeyboardInput(),
         // Design review D6: a primary and a secondary button, as in every dialog (they were two links).
         confirmButton = {
             ShifaPrimaryButton(

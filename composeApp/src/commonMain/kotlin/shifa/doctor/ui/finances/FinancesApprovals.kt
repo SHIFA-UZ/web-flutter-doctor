@@ -263,10 +263,21 @@ class ApprovalsViewModel(
     // The focus the page last asked for (a link into Approvals).
     private var linked = focusAppointmentId
 
+    // The change count when this page's own success banner was set: a later change (a confirm in the appointment
+    // panel, a refund) makes the banner and its receipt warning stale.
+    private var bannerChange = repo.changed.value
+
     init {
         load()
-        // A confirm, a mark or a closed sheet anywhere: page 0 again.
-        viewModelScope.launch { repo.changed.drop(1).collect { load() } }
+        // A confirm, a mark or a closed sheet anywhere: page 0 again, without a banner a newer change made stale.
+        viewModelScope.launch {
+            repo.changed.drop(1).collect { n ->
+                if (n > bannerChange) {
+                    _state.update { it.copy(success = null, successRef = null, receiptWarning = false) }
+                }
+                load()
+            }
+        }
     }
 
     /**
@@ -484,6 +495,7 @@ class ApprovalsViewModel(
         val ref = result.paymentRef.takeIf { it.isNotBlank() }
         val patient = patientName ?: "—"
         val visit = _state.value.confirming?.appointmentId
+        bannerChange = repo.changed.value
         _state.update {
             it.copy(
                 confirming = null,
@@ -518,7 +530,8 @@ class ApprovalsViewModel(
         holdUntilRead(visit)
     }
 
-    fun notCollected(patientName: String?) =
+    fun notCollected(patientName: String?) {
+        bannerChange = repo.changed.value
         _state.update {
             it.copy(
                 notCollecting = null,
@@ -534,6 +547,7 @@ class ApprovalsViewModel(
                 alreadyPaidRef = null,
             )
         }
+    }
 
     fun dismissSuccess() = _state.update { it.copy(success = null, successRef = null) }
 
@@ -905,7 +919,8 @@ private fun Filters(
             ShifaChip(text, state.filter == f, { actions.filter(f) })
         }
     }
-    if (state.filtered) ShifaLink(tr(Res.string.clearFilters), actions.clearFilters)
+    // Not beside the no-match state's own "Clear filters".
+    if (state.filtered && state.rows?.isEmpty() != true) ShifaLink(tr(Res.string.clearFilters), actions.clearFilters)
 }
 
 @Composable
