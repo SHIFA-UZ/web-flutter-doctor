@@ -5,7 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +53,8 @@ fun ShifaBanner(
     onClose: (() -> Unit)? = null,
     /** A second, smaller line: the failed call's request id (17 §1), so support can find it. */
     detail: String? = null,
+    /** Under the text: a link that belongs to the message ("View in History"). */
+    action: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier
@@ -71,6 +75,10 @@ fun ShifaBanner(
                     style = ShifaTextStyles.metaSmall(),
                     color = ShifaColors.Text.Secondary,
                 )
+            }
+            action?.let {
+                Spacer(Modifier.height(ShifaSize.S4))
+                it()
             }
         }
         onClose?.let {

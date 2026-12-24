@@ -1,7 +1,6 @@
 package shifa.doctor.ui.finances
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +17,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +47,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.painterResource
 import shifa.doctor.data.api.endpointMissing
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toUserMessage
@@ -76,7 +72,6 @@ import shifa.doctor.generated.resources.clearFilters
 import shifa.doctor.generated.resources.clinicFinanceInstallFilterOverdue
 import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.clinicFinanceLoadMore
-import shifa.doctor.generated.resources.dismiss
 import shifa.doctor.generated.resources.doctor
 import shifa.doctor.generated.resources.financesAllDoctors
 import shifa.doctor.generated.resources.financesAllServices
@@ -113,7 +108,6 @@ import shifa.doctor.generated.resources.ic_alert_circle_16
 import shifa.doctor.generated.resources.ic_check_circle_16
 import shifa.doctor.generated.resources.ic_more_v_16
 import shifa.doctor.generated.resources.ic_wallet_22
-import shifa.doctor.generated.resources.ic_x_16
 import shifa.doctor.generated.resources.loading
 import shifa.doctor.generated.resources.moreActions
 import shifa.doctor.generated.resources.patient
@@ -769,9 +763,18 @@ private fun LazyListScope.banners(
             if (ref == null) {
                 codeBanner(s, actions.dismissSuccess)?.invoke()
             } else {
-                HistoryLinkBanner(tr(s.text, *s.args.toTypedArray()), actions.dismissSuccess) {
-                    actions.dismissSuccess()
-                    actions.openPayment(ref)
+                // No 4 s timer (the list would jump under the pointer): it stays until closed, the link is used, or
+                // the next result replaces it.
+                ShifaBanner(
+                    tr(s.text, *s.args.toTypedArray()),
+                    Res.drawable.ic_check_circle_16,
+                    ShifaBannerType.Success,
+                    onClose = actions.dismissSuccess,
+                ) {
+                    ShifaLink(tr(Res.string.financesViewInHistory), {
+                        actions.dismissSuccess()
+                        actions.openPayment(ref)
+                    })
                 }
             }
         }
@@ -813,34 +816,6 @@ private fun LazyListScope.banners(
             )
         }
     }
-}
-
-/**
- * The confirm's success with "View in History" as its action. It has no 4 s timer (the list would jump under the
- * pointer): it stays until closed, the link is used, or the next result replaces it.
- * ponytail: ShifaBanner's surface drawn here, as the kit banner has no action slot; use the slot once it has one.
- */
-@Composable
-private fun HistoryLinkBanner(
-    text: String,
-    onClose: () -> Unit,
-    onLink: () -> Unit,
-) = Row(
-    Modifier
-        .fillMaxWidth()
-        .clip(ShifaRadius.ControlMd)
-        .background(ShifaBannerType.Success.bg)
-        .border(ShifaSize.S2, ShifaBannerType.Success.border, ShifaRadius.ControlMd)
-        .padding(ShifaSpacing.Inset.Sm),
-    horizontalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Sm),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    Icon(painterResource(Res.drawable.ic_check_circle_16), null, tint = ShifaBannerType.Success.tint)
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = ShifaColors.Text.Primary)
-        ShifaLink(tr(Res.string.financesViewInHistory), onLink)
-    }
-    ShifaIconButton(Res.drawable.ic_x_16, tr(Res.string.dismiss), onClose, variant = ShifaIconButtonVariant.Ghost)
 }
 
 @Composable

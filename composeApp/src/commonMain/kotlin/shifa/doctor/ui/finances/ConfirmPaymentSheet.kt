@@ -602,12 +602,11 @@ internal fun ConfirmPaymentContent(
             // "Confirm 300 000 UZS" while the amount can be sent (two lines in the centred dialog's half-width button).
             // ponytail: a longer amount than LABEL_AMOUNT_MAX characters can't wrap (no-break spaces) and could be cut
             // in that button at a large font; it keeps "Confirm payment". Measure the text if bigger amounts matter.
-            state.amountIssue == null ->
+            else ->
                 Money
                     .format(state.amountMinor ?: 0, t.currency)
-                    .takeIf { it.length <= LABEL_AMOUNT_MAX }
+                    .takeIf { state.amountIssue == null && it.length <= LABEL_AMOUNT_MAX }
                     ?.let { tr(Res.string.financesConfirmAmount, it) } ?: tr(Res.string.financesConfirmTitle)
-            else -> tr(Res.string.financesConfirmTitle)
         },
         actions.confirm,
         body = visitLine(t),
