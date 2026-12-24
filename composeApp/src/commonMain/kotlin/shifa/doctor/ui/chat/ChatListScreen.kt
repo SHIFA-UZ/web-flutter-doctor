@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,6 +85,7 @@ import shifa.doctor.ui.widgets.ShifaListSkeleton
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaOptionList
 import shifa.doctor.ui.widgets.ShifaPageToolbar
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSearchField
 import shifa.doctor.ui.widgets.ShifaTray
 import shifa.doctor.ui.widgets.pressable
@@ -178,7 +178,7 @@ internal fun ChatListContent(
             )
         }
     }
-    PullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
+    ShifaPullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
         LazyColumn(
             Modifier.fillMaxSize(),
             state = listState,

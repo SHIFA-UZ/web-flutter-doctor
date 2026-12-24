@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -116,6 +115,7 @@ import shifa.doctor.ui.widgets.ShifaOptionList
 import shifa.doctor.ui.widgets.ShifaPageToolbar
 import shifa.doctor.ui.widgets.ShifaPager
 import shifa.doctor.ui.widgets.ShifaPrimaryButton
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSearchField
 import shifa.doctor.ui.widgets.ShifaTray
 import shifa.doctor.ui.widgets.TableColumn
@@ -331,7 +331,7 @@ fun PatientsContent(
     // A new page starts at the top (flow 06/01 §7; Flutter kept the offset).
     val scroll = rememberRootScrollState()
     LaunchedEffect(state.currentPage) { scroll.scrollTo(0) }
-    PullToRefreshBox(
+    ShifaPullToRefreshBox(
         state.refreshing,
         { actions.load(true) },
         Modifier.fillMaxSize().background(ShifaColors.Bg.Canvas),

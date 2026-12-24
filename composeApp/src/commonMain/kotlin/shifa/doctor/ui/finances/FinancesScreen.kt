@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,6 +145,9 @@ class FinancesViewModel(
     private var tabDecided = false
     private var countRead: Job? = null
 
+    // How many 403s arrived: a count read that started before the last one can't end that no-access state.
+    private var denials = 0
+
     init {
         viewModelScope.launch { clinics.state.collect { apply(it) } }
         viewModelScope.launch { FinancesFocus.pending.filterNotNull().collect(::focus) }
@@ -200,10 +204,11 @@ class FinancesViewModel(
 
     /**
      * The page's own Approvals count (the tab's number), for the clinic it shows; a failure keeps the last one, a 403
-     * is the no-access state (section 3).
+     * is the no-access state (section 3), and an answer ends an earlier no-access state (access is back).
      */
     private fun readCount() {
         val id = _state.value.clinic?.clinicId ?: return
+        val deniedBefore = denials
         countRead?.cancel()
         countRead =
             viewModelScope.launch {
@@ -218,7 +223,12 @@ class FinancesViewModel(
                             count > 0 -> FinancesTab.Approvals
                             else -> FinancesTab.Insights
                         }
-                    it.copy(approvalsCount = count ?: it.approvalsCount, tab = first, tabReady = true)
+                    it.copy(
+                        approvalsCount = count ?: it.approvalsCount,
+                        tab = first,
+                        tabReady = true,
+                        forbidden = it.forbidden && (count == null || denials != deniedBefore),
+                    )
                 }
                 if (count != null) tabDecided = true
             }
@@ -240,7 +250,15 @@ class FinancesViewModel(
     /** A 403 from any finance route: the no-access state, and the clinics read again (the role may have changed). */
     fun noAccess() {
         if (!_state.value.noAccess) tracker.track(FinancesEvents.NoAccessShown("forbidden"))
+        denials++
         _state.update { it.copy(forbidden = true) }
+        viewModelScope.launch { clinics.mine() }
+    }
+
+    /** The page is shown again: without access it asks again (a role change works without a restart). */
+    fun reopened() {
+        if (!_state.value.noAccess) return
+        readCount()
         viewModelScope.launch { clinics.mine() }
     }
 
@@ -315,6 +333,7 @@ fun FinancesScreen(
                 },
             )
         }
+    LaunchedEffect(viewModel) { viewModel.reopened() }
     // Only a tab that is shown: before the first count the page is a skeleton.
     if (state.known && state.tabReady && !state.noAccess) TrackScreenView(state.tab.trackScreen)
     FinancesScreenContent(state, viewModel::selectTab, home, viewModel::dismissBanner) { tab ->

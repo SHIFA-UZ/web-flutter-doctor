@@ -315,6 +315,7 @@ class HistoryViewModelTest {
         historyStatus = HttpStatusCode.Forbidden
         classToTest.after { load() }
         assertThat(classToTest.state.value.forbidden).isTrue()
+        assertThat(classToTest.state.value.rows).isNull() // nothing to show when the tab is shown again
     }
 
     @Test

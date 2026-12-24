@@ -509,6 +509,26 @@ class ConfirmPaymentViewModelTest {
     }
 
     @Test
+    fun `a 403 on the receipt keeps the payment confirmed and asks for the no-access path`() {
+        receiptStatus = HttpStatusCode.Forbidden
+        val classToTest = vm()
+        classToTest.method(PayMethod.Cash)
+        classToTest.pickReceipt(pdf)
+        classToTest.confirm()
+        waitFor { classToTest.state.value.outcome != null }
+        val outcome = classToTest.state.value.outcome as SheetOutcome.Confirmed
+        assertThat(outcome.payment.receiptFailed).isFalse() // no "add it from History" beside the no-access text
+        assertThat(outcome.receiptForbidden).isTrue()
+        val calls = mutableListOf<String>()
+        outcome.deliver(
+            { calls += "confirmed ${it.paymentRef}" },
+            { calls += "already paid" },
+            { calls += "no access" },
+        )
+        assertThat(calls).containsExactly("confirmed PAY-131", "no access").inOrder()
+    }
+
+    @Test
     fun `a confirm and a not-collected mark each drop the cached days around the visit`() {
         cacheVisitDay()
         val classToTest = vm()

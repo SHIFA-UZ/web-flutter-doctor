@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -33,7 +32,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import shifa.doctor.data.api.endpointMissing
@@ -101,6 +102,7 @@ import shifa.doctor.ui.widgets.PressVariant
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPager
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSearchField
 import shifa.doctor.ui.widgets.ShifaTag
 import shifa.doctor.ui.widgets.StatusBadge
@@ -231,7 +233,9 @@ class HistoryViewModel(
                     onFailure = { e ->
                         _state.update {
                             when {
-                                (e as? ApiException)?.status == 403 -> it.copy(loading = false, forbidden = true)
+                                // No rows kept: shown again later, they must not show before the next read.
+                                (e as? ApiException)?.status == 403 ->
+                                    it.copy(loading = false, forbidden = true, rows = null)
                                 e.endpointMissing -> it.copy(loading = false, unavailable = true)
                                 else ->
                                     it.copy(
@@ -399,7 +403,11 @@ internal fun HistoryTab(
         vm.focus(focusRef)
         if (focusRef != null) host.focusTaken(focusRef)
     }
-    LaunchedEffect(state.forbidden) { if (state.forbidden) host.noAccess() }
+    LaunchedEffect(vm) {
+        // A 403 of an earlier showing: read again first (access may be back), then watch for a new one.
+        if (vm.state.value.forbidden) vm.load()
+        vm.state.map { it.forbidden }.distinctUntilChanged().collect { if (it) host.noAccess() }
+    }
     HistoryScreenContent(
         state,
         HistoryActions(
@@ -473,7 +481,7 @@ internal fun HistoryScreenContent(
         val table = maxWidth >= ShifaBreakpoint.Sidebar
         // Keyed on the callback too: another clinic's view model (another `vm::pageSize`) needs its first read.
         LaunchedEffect(table, actions.pageSize) { actions.pageSize(table) }
-        PullToRefreshBox(state.loading && state.rows != null, actions.load, Modifier.fillMaxSize()) {
+        ShifaPullToRefreshBox(state.loading && state.rows != null, actions.load, Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxSize()

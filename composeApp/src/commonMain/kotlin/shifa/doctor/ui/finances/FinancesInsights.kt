@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -122,6 +121,7 @@ import shifa.doctor.ui.widgets.ShifaDonut
 import shifa.doctor.ui.widgets.ShifaHeatMap
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSkeleton
 import shifa.doctor.ui.widgets.heatAlpha
 import shifa.doctor.ui.widgets.rememberRootScrollState
@@ -361,7 +361,7 @@ internal fun InsightsScreenContent(
 ) {
     val wide = LocalWideLayout.current
     val data = state.data
-    PullToRefreshBox(state.loading && data != null, actions.load, Modifier.fillMaxSize()) {
+    ShifaPullToRefreshBox(state.loading && data != null, actions.load, Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()

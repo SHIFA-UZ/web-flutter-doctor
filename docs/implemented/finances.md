@@ -318,9 +318,8 @@ These replace what DOC-3, DOC-4 and DOC-6 above and the `DaFinance` board show.
   "marked as paid" are unchanged.
 - **The confirm button names the amount**: "Confirm 300 000 UZS" (`financesConfirmAmount`) while the amount can be
   sent; else "Confirm payment". It stays pressable then, as before: a press shows the field errors (the plan said
-  "disabled as today"; it never was). For now only on the phone's full-width button: the centred dialog (from 560)
-  halves its buttons and cuts a one-line label ("Подтвердить 300 000 …" could drop digits), so it says "Confirm
-  payment" until `ShifaDialogSheet` lets the confirm label take two lines (golden `ConfirmPayment_wideRu`).
+  "disabled as today"; it never was). In the centred dialog (from 560) the label may take two lines
+  (`ShifaDialogSheet(confirmMaxLines = 2)`, FIN-D5c), so the amount is never cut (golden `ConfirmPayment_wideRu`).
 - **"View in History" is inside the success banner** after a confirm with a reference. That banner has no 4 s timer: it
   stays until closed, the link is used or the next result replaces it. Plain success banners keep `SUCCESS_BANNER_MS`.
   The kit banner has no action slot, so `HistoryLinkBanner` draws the same surface. Not in the design.
@@ -358,6 +357,14 @@ These replace what DOC-3, DOC-4 and DOC-6 above and the `DaFinance` board show.
 - Not done here: a 403 on the confirm sheet's receipt upload, the no-access state on reopening Finances (both in files
   of package FIN-D5a), and the pull-to-refresh disc after a wheel scroll (Material 3's, no app wrapper; see above).
 - Screenshots: `PaymentDetail_*`, `RefundOwed_detail`, `RefundOwed_detailWide` (new), `Insights_*`.
+- FIN-D5c (2026-12-24): a 403 on the receipt upload after a confirm reports the payment, then takes the sheet's
+  no-access path (`SheetOutcome.Confirmed.receiptForbidden`). The page and History ask again after a 403 when shown
+  again (`FinancesViewModel.reopened`; an answered count ends the no-access state). Every list's pull-to-refresh is the
+  kit's `ShifaPullToRefreshBox`: the pull is on only while the last pointer over it is not a mouse, so a wheel or
+  trackpad scroll past the top no longer leaves the disc on the web (Material releases a pull only on a fling). Goldens
+  `Refund_*` and `Insights_*` recorded with the new wording. A 403 drops the rows Approvals and History hold, and a
+  403 while a confirm sheet is open locks that visit until a read (the sheet leaves with the tab). An amount longer
+  than 15 characters ("100 000 000 UZS") keeps the plain "Confirm payment" label: it could not wrap in the dialog.
 
 ## Tests
 

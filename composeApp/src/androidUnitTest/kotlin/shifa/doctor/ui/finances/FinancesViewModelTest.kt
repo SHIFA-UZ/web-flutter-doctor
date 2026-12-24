@@ -288,4 +288,20 @@ class FinancesViewModelTest {
         waitFor { classToTest.state.value.forbidden }
         assertThat(classToTest.state.value.noAccess).isTrue()
     }
+
+    @Test
+    fun `opened again after a 403, the page asks again and shows the tabs once access is back`() {
+        countForbidden = true
+        val classToTest = vm()
+        waitFor { classToTest.state.value.forbidden }
+        classToTest.reopened() // still refused: the state stays
+        // Both 403s handled: the start, the first 403, the reopening and the second 403 each read the clinics.
+        waitFor { paths.count { it == "me/clinics" } == 4 }
+        assertThat(paths.count { it.endsWith("approvals/count") }).isEqualTo(2)
+        assertThat(classToTest.state.value.noAccess).isTrue()
+        countForbidden = false
+        classToTest.reopened()
+        waitFor { !classToTest.state.value.forbidden }
+        assertThat(classToTest.state.value.noAccess).isFalse()
+    }
 }

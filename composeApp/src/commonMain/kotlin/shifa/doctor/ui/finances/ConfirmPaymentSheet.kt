@@ -99,7 +99,6 @@ import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
-import shifa.doctor.ui.widgets.LocalSheetDocked
 import shifa.doctor.ui.widgets.ShifaChip
 import shifa.doctor.ui.widgets.ShifaDialogSheet
 import shifa.doctor.ui.widgets.ShifaDocumentCard
@@ -142,8 +141,10 @@ data class ServiceChoice(
 
 /** How a sheet ended on its own (a plain close is answered at once by the view model's `close()`). */
 sealed interface SheetOutcome {
+    /** [receiptForbidden]: the receipt upload got a 403; the opener reports the payment, then the no-access path. */
     data class Confirmed(
         val payment: PaymentConfirmed,
+        val receiptForbidden: Boolean = false,
     ) : SheetOutcome
 
     /** 409 `PAYMENT_ALREADY_CONFIRMED`: another payment exists; never this sheet's success. */
@@ -163,6 +164,7 @@ private const val AMOUNT_MAX = 20
 private const val NOTE_MAX = 500
 private const val REFERENCE_MAX = 64
 private const val REASON_MAX = 300
+private const val LABEL_AMOUNT_MAX = 15 // "100 000 000 UZS"
 
 @Stable
 data class ConfirmPaymentUiState(
@@ -324,10 +326,16 @@ class ConfirmPaymentViewModel(
                         val saved = CodeBanner(Res.string.financesConfirmedNoRef, false, args = patient)
                         _state.update { it.copy(error = saved) }
                     }
-                    val receiptFailed = s.receipt?.let { !attach(done.paymentRef, it) } ?: false
+                    val upload = s.receipt?.let { attach(done.paymentRef, it) }
+                    // A 403 is no access, not a failed upload to add again from History.
+                    val forbidden = upload?.exceptionOrNull() is ApiException.Forbidden
                     _state.update {
                         it.copy(
-                            outcome = SheetOutcome.Confirmed(done.copy(receiptFailed = receiptFailed)),
+                            outcome =
+                                SheetOutcome.Confirmed(
+                                    done.copy(receiptFailed = upload?.isFailure == true && !forbidden),
+                                    receiptForbidden = forbidden,
+                                ),
                         )
                     }
                 },
@@ -339,9 +347,9 @@ class ConfirmPaymentViewModel(
     private suspend fun attach(
         ref: String,
         file: UploadFile,
-    ): Boolean {
-        if (ref.isBlank()) return false
-        return repo.attachReceiptTracked(clinicId, ref, file, tracker, "confirm").isSuccess
+    ): Result<Unit> {
+        if (ref.isBlank()) return Result.failure(IllegalStateException("no payment reference"))
+        return repo.attachReceiptTracked(clinicId, ref, file, tracker, "confirm")
     }
 
     private fun failed(
@@ -469,6 +477,23 @@ class NotCollectedViewModel(
     }
 }
 
+/** The confirm sheet's outcome to its opener; a receipt refused with 403 reports the payment first, then no access. */
+internal fun SheetOutcome.deliver(
+    onConfirmed: (PaymentConfirmed) -> Unit,
+    onAlreadyPaid: (paymentRef: String?) -> Unit,
+    onForbidden: () -> Unit,
+) {
+    when (this) {
+        is SheetOutcome.Confirmed -> {
+            onConfirmed(payment)
+            if (receiptForbidden) onForbidden()
+        }
+        is SheetOutcome.AlreadyPaid -> onAlreadyPaid(paymentRef)
+        SheetOutcome.Forbidden -> onForbidden()
+        SheetOutcome.Marked -> Unit
+    }
+}
+
 /** "Confirm payment" (DOC-4). [onClose] says whether it was closed after an unknown outcome. */
 @Composable
 internal fun ConfirmPaymentSheet(
@@ -483,14 +508,7 @@ internal fun ConfirmPaymentSheet(
     // Its own store: cleared (key, typed figures, receipt bytes) when the opener removes the sheet.
     val vm = viewModel { ConfirmPaymentViewModel(clinicId, target, source) }
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state.outcome) {
-        when (val o = state.outcome) {
-            is SheetOutcome.Confirmed -> onConfirmed(o.payment)
-            is SheetOutcome.AlreadyPaid -> onAlreadyPaid(o.paymentRef)
-            SheetOutcome.Forbidden -> onForbidden()
-            else -> Unit
-        }
-    }
+    LaunchedEffect(state.outcome) { state.outcome?.deliver(onConfirmed, onAlreadyPaid, onForbidden) }
     val pick = rememberDocumentPickerLauncher(DocumentKinds.ChatAttachment) { file -> file?.let(vm::pickReceipt) }
     val close = { vm.close()?.let(onClose) ?: Unit }
     ShifaSheetHost(close, confirmHide = { !state.busy }) {
@@ -581,11 +599,14 @@ internal fun ConfirmPaymentContent(
         tr(Res.string.financesConfirmTitle),
         when {
             state.unsure -> tr(Res.string.retry)
-            // "Confirm 300 000 UZS" while the amount can be sent. ponytail: only on the phone's full-width button: the
-            // centred dialog halves its buttons and cuts a one-line label, which could drop digits. Name it there too
-            // once ShifaDialogSheet passes a two-line label through (`confirmMaxLines`).
-            state.amountIssue == null && LocalSheetDocked.current ->
-                tr(Res.string.financesConfirmAmount, Money.format(state.amountMinor ?: 0, t.currency))
+            // "Confirm 300 000 UZS" while the amount can be sent (two lines in the centred dialog's half-width button).
+            // ponytail: a longer amount than LABEL_AMOUNT_MAX characters can't wrap (no-break spaces) and could be cut
+            // in that button at a large font; it keeps "Confirm payment". Measure the text if bigger amounts matter.
+            state.amountIssue == null ->
+                Money
+                    .format(state.amountMinor ?: 0, t.currency)
+                    .takeIf { it.length <= LABEL_AMOUNT_MAX }
+                    ?.let { tr(Res.string.financesConfirmAmount, it) } ?: tr(Res.string.financesConfirmTitle)
             else -> tr(Res.string.financesConfirmTitle)
         },
         actions.confirm,
@@ -593,6 +614,7 @@ internal fun ConfirmPaymentContent(
         cancelText = tr(if (state.unsure) Res.string.close else Res.string.cancel),
         onCancel = actions.close,
         confirmLoading = state.busy,
+        confirmMaxLines = 2,
     ) {
         state.error?.let { e -> codeBanner(e)?.let { Box(Modifier.bringIntoViewRequester(banner)) { it() } } }
         var open by remember { mutableStateOf(false) }

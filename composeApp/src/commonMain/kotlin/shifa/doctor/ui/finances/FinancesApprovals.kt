@@ -21,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -149,6 +148,7 @@ import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaOptionList
 import shifa.doctor.ui.widgets.ShifaPrimaryButton
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSearchField
 import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaSheetHost
@@ -361,7 +361,9 @@ class ApprovalsViewModel(
         more: Boolean = false,
     ) = _state.update {
         when {
-            (e as? ApiException)?.status == 403 -> it.copy(loading = false, loadingMore = false, forbidden = true)
+            // No rows kept: shown again later, the page must not show them before the next read answers.
+            (e as? ApiException)?.status == 403 ->
+                it.copy(loading = false, loadingMore = false, forbidden = true, rows = null)
             e.endpointMissing ->
                 it.copy(loading = false, loadingMore = false, unavailable = true, error = null, focusId = null)
             else ->
@@ -579,7 +581,12 @@ internal fun ApprovalsTab(
     LaunchedEffect(vm) {
         // A 403 of an earlier showing: read again first (access may be back), then watch for a new one.
         if (vm.state.value.forbidden) vm.load()
-        vm.state.map { it.forbidden }.distinctUntilChanged().collect { if (it) host.noAccess() }
+        vm.state.map { it.forbidden }.distinctUntilChanged().collect {
+            if (!it) return@collect
+            // The page drops the open sheet with the tab: whatever it may have sent locks the visit until a read.
+            vm.closeSheets(unknownOutcome = vm.state.value.confirming != null)
+            host.noAccess()
+        }
     }
     // While a visit is looked up no money sheet opens: the panel opening over the page would drop the sheet mid-send,
     // and its key with it, without the unknown-outcome lock.
@@ -664,7 +671,7 @@ internal fun ApprovalsScreenContent(
     // The table needs 1100 of content width; below it the phone's cards (at 840 the action was cut).
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val table = maxWidth >= ShifaBreakpoint.Sidebar
-        PullToRefreshBox(rows != null && state.loading, actions.load, Modifier.fillMaxSize()) {
+        ShifaPullToRefreshBox(rows != null && state.loading, actions.load, Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = list,

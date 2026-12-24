@@ -261,6 +261,8 @@ fun ShifaDialogSheet(
     onCancel: () -> Unit = {},
     confirmLoading: Boolean = false,
     confirmEnabled: Boolean = true,
+    // 2: a label that names an amount wraps between words in the centred dialog's half-width button, never cut.
+    confirmMaxLines: Int = 1,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val docked = LocalSheetDocked.current
@@ -352,6 +354,7 @@ fun ShifaDialogSheet(
                 destructive = tone == DialogTone.Destructive,
                 loading = confirmLoading,
                 enabled = confirmEnabled,
+                maxLines = confirmMaxLines,
             )
         }
         // A destructive question always has a way out: Cancel when the caller names no other label.

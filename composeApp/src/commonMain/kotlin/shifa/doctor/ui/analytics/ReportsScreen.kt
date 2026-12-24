@@ -10,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -27,6 +26,7 @@ import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
 import shifa.doctor.ui.widgets.ShifaPageToolbar
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSubHeader
 import shifa.doctor.ui.widgets.ShifaToolbarAction
 import shifa.doctor.utils.tr
@@ -67,7 +67,7 @@ internal fun ReportsContent(
     if (onBack != null) ShifaSubHeader(tr(Res.string.navReports), Modifier.statusBarsPadding(), onBack = onBack)
     // Each block shows its own loading; the pull only starts the reads again.
     // As a tab root the status-bar inset sits outside the scroll, so cards stop at its edge (UIT B148).
-    PullToRefreshBox(
+    ShifaPullToRefreshBox(
         false,
         onRefresh,
         Modifier.weight(1f).then(if (onBack == null) Modifier.statusBarsPadding() else Modifier),

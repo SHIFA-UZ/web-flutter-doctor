@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +72,7 @@ import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaListSkeleton
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPrimaryButton
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSubHeader
 import shifa.doctor.ui.widgets.pressable
 import shifa.doctor.utils.displayTime
@@ -185,7 +185,7 @@ internal fun TemplatesContent(
             )
         templates == null -> ShifaListSkeleton(Modifier.padding(ShifaSpacing.Inset.Md), count = 5)
         else ->
-            PullToRefreshBox(state.refreshing, actions.reload, Modifier.weight(1f)) {
+            ShifaPullToRefreshBox(state.refreshing, actions.reload, Modifier.weight(1f)) {
                 LazyColumn(
                     // A tablet keeps the board's form width, centred.
                     Modifier.fillMaxSize().wrapContentWidth().widthIn(max = ShifaDimens.Layout.FormWide),
