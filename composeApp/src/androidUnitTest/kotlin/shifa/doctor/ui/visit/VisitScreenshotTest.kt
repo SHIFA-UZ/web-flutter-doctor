@@ -48,6 +48,13 @@ class VisitScreenshotTest {
     fun endConfirm() = captureRoboImage("screenshots/End_confirm.png") { EndConfirmPreview() }
 
     @Test
+    fun endConfirmRecordAnyway() =
+        captureRoboImage("screenshots/End_confirmRecordAnyway.png") { EndConfirmRecordAnywayPreview() }
+
+    @Test
+    fun planTotalsStale() = captureRoboImage("screenshots/Visit_planTotalsStale.png") { VisitPlanTotalsStalePreview() }
+
+    @Test
     fun endProgress() = captureRoboImage("screenshots/End_progress.png") { EndProgressPreview() }
 
     @Test

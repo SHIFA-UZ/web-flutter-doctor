@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -106,6 +105,7 @@ import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaListSkeleton
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPageToolbar
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaSpinner
 import shifa.doctor.ui.widgets.ShifaTertiaryButton
@@ -224,7 +224,7 @@ internal fun NotificationsContent(
         }
     }
     LaunchedEffect(nearEnd, state.items?.size) { if (nearEnd) actions.loadMore() }
-    PullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
+    ShifaPullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
         LazyColumn(
             Modifier.fillMaxSize(),
             list,

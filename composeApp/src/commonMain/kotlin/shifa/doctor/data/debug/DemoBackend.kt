@@ -190,6 +190,9 @@ class DemoBackend(
 
     private val ai = DemoAi()
     private val clinic = DemoClinic()
+
+    // DOC-2: the demo clinic's Finances (approvals, confirm, history, refunds, receipts, insights).
+    private val finances = DemoFinances(::demoToday, DEMO_SERVICES, { clinic.catalogItems() }, ::demoPdf)
     private var lastAiDraft = 0
 
     private var services: List<JsonElement> = apiJson.parseToJsonElement(DEMO_SERVICES).jsonArray.toList()
@@ -294,6 +297,20 @@ class DemoBackend(
         )?.let { (status, json) -> return Reply(status, apiJson.encodeToString(JsonElement.serializer(), json)) }
         // TP-04: the wizard's plans (create, lines, payments, schedule, status, detail).
         newPlans.handle(request.method.value, path, body)?.let { return ok(it) }
+        // DOC-2: Finances, answered before the old `clinics/1/finance/` handler below. A confirm also lands in the old
+        // payments list (D2: one money list).
+        finances
+            .handle(
+                request.method.value,
+                path,
+                request.url.parameters.names().associateWith { request.url.parameters[it].orEmpty() },
+                body,
+                if (get) null else filePart(raw),
+            )?.let { a ->
+                a.settled?.let { planPayments.add(0, it) }
+                return a.file?.let { (bytes, type) -> Reply(a.status, "", bytes, type) }
+                    ?: Reply(a.status, a.json?.let { apiJson.encodeToString(JsonElement.serializer(), it) }.orEmpty())
+            }
         // A chat, inbox or task path the demo doesn't know (an id it never made): a local 404. Forwarding it would show
         // real patient data in demo mode.
         if (DEMO_OWNED.any {
@@ -397,7 +414,7 @@ class DemoBackend(
             get && path == Endpoints.CALENDAR ->
                 ok(
                     if (request.url.parameters["doctorId"] == "22") {
-                        demoColleagueCalendar(request.url.parameters["day"])
+                        demoColleagueCalendar(request.url.parameters["day"], demoToday(), finances.calendarFields(202))
                     } else {
                         demoCalendar(request.url.parameters["day"])
                     },
@@ -661,7 +678,8 @@ class DemoBackend(
             }
             // The booking list (CAL-7): the demo calendar's patients and a few more, one page.
             get && path == Endpoints.PATIENTS_FOR_ASSIGNMENT -> ok(apiJson.parseToJsonElement(DEMO_PATIENTS))
-            request.method == HttpMethod.Post && path == Endpoints.SCHEDULE_BOOK -> Reply(HttpStatusCode.OK, "")
+            // The answer names the booked service (DOC-11 reads it); a priced one joins the demo's Approvals.
+            request.method == HttpMethod.Post && path == Endpoints.SCHEDULE_BOOK -> ok(finances.booked(body))
             // A visit (APPT-02): the demo calendar's appointment on the next busy day, its signature as asked.
             get && path.matches(Regex("appointments/\\d+")) ->
                 demoAppointment(path.substringAfter('/').toLong(), signatureAsked[path.substringAfter('/').toLong()])
@@ -1572,7 +1590,7 @@ class DemoBackend(
             sub == "dashboard" ->
                 ok(
                     buildJsonObject {
-                        put("totalRevenueMinor", planPaid)
+                        put("totalRevenueMinor", planPaid + finances.settledMinor)
                         put("outstandingMinor", outstanding)
                         put("overdueCount", installments.count { it["status"]?.jsonPrimitive?.content == "OVERDUE" })
                         put("collectionRate", planPaid.toDouble() / (planPaid + outstanding))
@@ -1693,7 +1711,7 @@ class DemoBackend(
             """[{"clinicId":1,"name":"Shifa Demo Clinic","timeZone":"Asia/Tashkent","currency":"UZS",
             "phone":"+998900000001","email":"clinic@shifa.dev","address":"Chilonzor 9, Tashkent",
             "membershipRole":"OWNER","isPracticeClinic":true,"defaultDoctorRevenueSharePercent":null,
-            "canManageFinanceSettings":true}]"""
+            "canManageFinanceSettings":true,"canAccessFinances":true,"canConfirmPayments":true}]"""
 
         // A slice of the dev catalogue (2026-11-04: 138 entries of {id, english, uzbek, name, category, displayOrder}).
         private const val DEMO_PROFESSIONS =
@@ -1929,9 +1947,7 @@ internal fun demoAppointment(
             .firstOrNull { it["appointmentId"]?.jsonPrimitive?.longOrNull == id } ?: return null
     val signed = asked != null && now >= asked + 15.seconds
     return JsonObject(
-        row.filterKeys {
-            it in setOf("startAt", "endAt", "patientId", "patientName", "location", "status", "paymentStatus", "reason")
-        } +
+        row.filterKeys { it in DEMO_APPOINTMENT_KEYS } +
             mapOf(
                 "id" to JsonPrimitive(id),
                 "doctorId" to JsonPrimitive(1),
@@ -1944,6 +1960,14 @@ internal fun demoAppointment(
             ),
     )
 }
+
+// The calendar row's keys the doctor's appointment answer carries, its payment facts too (BE-W10).
+private val DEMO_APPOINTMENT_KEYS =
+    setOf(
+        "startAt", "endAt", "patientId", "patientName", "location", "status", "paymentStatus", "reason",
+        "paymentChannel", "paymentRef", "serviceTitle", "paymentAmountMinor", "paymentCurrency", "clinicId",
+        "canConfirmPayment", "paymentNotCollected", "refundRequired",
+    )
 
 /** A demo visit's briefing: 101 ready, others failed; asked again, pending for 6 s and then ready. */
 internal fun demoBriefing(
@@ -2057,7 +2081,15 @@ internal fun demoCalendar(day: String?): JsonArray {
             "endAt" to JsonPrimitive(at(end)),
             "locationId" to JsonPrimitive(1),
             "locationLabel" to JsonPrimitive("Shifa Demo Clinic"),
-        ) + fields.associate { (k, v) -> k to if (v is Number) JsonPrimitive(v) else JsonPrimitive(v.toString()) },
+        ) +
+            fields.associate { (k, v) ->
+                k to
+                    when (v) {
+                        is Number -> JsonPrimitive(v)
+                        is Boolean -> JsonPrimitive(v)
+                        else -> JsonPrimitive(v.toString())
+                    }
+            },
     )
     val busy = date.dayOfMonth % 2 == 0
     val lunch = 13 * 60
@@ -2080,6 +2112,8 @@ internal fun demoCalendar(day: String?): JsonArray {
                         "paymentStatus" to "PAID",
                         "attachmentCount" to 1,
                         "briefingStatus" to "READY",
+                        // FU-D1: the clinic owes this patient a refund ("Refund owed" on the row and in the panel).
+                        "refundRequired" to true,
                     )
                 busy && m == 15 * 60 ->
                     row(
@@ -2101,8 +2135,15 @@ internal fun demoCalendar(day: String?): JsonArray {
     return JsonArray(rows)
 }
 
-/** The demo clinic's colleague (Bobur, 22): 10:00–14:00, one visit at 11:00 and a meeting block at 12:00. */
-internal fun demoColleagueCalendar(day: String?): JsonArray {
+/**
+ * The demo clinic's colleague (Bobur, 22): 10:00–14:00, one visit at 11:00 and a meeting block at 12:00. On [today]
+ * the 10:30 slot is visit 202, paid at the clinic (DOC-2), with [finance]'s payment fields laid over it.
+ */
+internal fun demoColleagueCalendar(
+    day: String?,
+    today: kotlinx.datetime.LocalDate? = null,
+    finance: Map<String, JsonElement> = emptyMap(),
+): JsonArray {
     val date = runCatching { kotlinx.datetime.LocalDate.parse(day ?: "") }.getOrNull() ?: return JsonArray(emptyList())
     val zone = kotlinx.datetime.TimeZone.of("Asia/Tashkent")
 
@@ -2114,8 +2155,8 @@ internal fun demoColleagueCalendar(day: String?): JsonArray {
     val rows =
         (10 * 60 until 14 * 60 step 30).map { m ->
             val fields =
-                when (m) {
-                    11 * 60 ->
+                when {
+                    m == 11 * 60 ->
                         mapOf(
                             "type" to "APPOINTMENT",
                             "appointmentId" to 201,
@@ -2127,16 +2168,34 @@ internal fun demoColleagueCalendar(day: String?): JsonArray {
                             // Booked with a pay-later service: paid at the visit.
                             "paymentStatus" to "PAY_IN_CLINIC",
                         )
-                    12 * 60 -> mapOf("type" to "BLOCKED", "blockId" to 2, "blockReason" to "Team meeting")
+                    m == 12 * 60 -> mapOf("type" to "BLOCKED", "blockId" to 2, "blockReason" to "Team meeting")
+                    m == 10 * 60 + 30 && date == today ->
+                        mapOf(
+                            "type" to "APPOINTMENT",
+                            "appointmentId" to 202,
+                            "patientId" to 11,
+                            "patientName" to "Dilnoza Rahimova",
+                            "location" to "Shifa Demo Clinic",
+                            "reason" to "Cleaning",
+                            "status" to "CONFIRMED",
+                            "paymentStatus" to "PAY_IN_CLINIC",
+                            "clinicId" to 1,
+                            "serviceTitle" to "Cleaning",
+                            "paymentAmountMinor" to 30_000_000,
+                            "paymentCurrency" to "UZS",
+                        )
                     else -> mapOf("type" to "FREE_SLOT")
                 }
+            // The payment fields keep their JSON types: merged after the mapping that turns other values to text.
+            val extra = if (fields["appointmentId"] == 202) finance else emptyMap()
             JsonObject(
                 mapOf(
                     "startAt" to JsonPrimitive(at(m)),
                     "endAt" to JsonPrimitive(at(m + 30)),
                     "locationId" to JsonPrimitive(1),
                     "locationLabel" to JsonPrimitive("Shifa Demo Clinic"),
-                ) + fields.mapValues { (_, v) -> if (v is Number) JsonPrimitive(v) else JsonPrimitive(v.toString()) },
+                ) + fields.mapValues { (_, v) -> if (v is Number) JsonPrimitive(v) else JsonPrimitive(v.toString()) } +
+                    extra,
             )
         }
     return JsonArray(rows)

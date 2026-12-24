@@ -23,6 +23,7 @@ fun main() {
     val version = resourceVersion()
     configureWebResources { resourcePathMapping { path -> if (version.isEmpty()) "./$path" else "./$path?v=$version" } }
     bridgeBrowserBack()
+    keepKeysInApp()
     // Product analytics (docs/posthog): only a build with the project key; Tracking decides whether anything is sent.
     if (WEB_POSTHOG_KEY.isNotEmpty()) {
         Tracking.start(
@@ -38,6 +39,34 @@ fun main() {
 }
 
 private const val BOOT_FRAME_LIMIT_MS = 10_000
+
+/**
+ * A text field types through a hidden page input; Tab out of the field (or a click elsewhere) removes that input and
+ * the page's focus falls to its body, where keys no longer reach the app: Tab, Enter and Space did nothing on the next
+ * control (a sheet's chip, its buttons). Those keys, pressed while the body has the focus, go to the app's canvas,
+ * which takes the focus back. Browser shortcuts (with Ctrl, Alt or Meta) and every other key stay the page's.
+ */
+private fun keepKeysInApp() {
+    js(
+        """(function () {
+    var keys = ['Tab', 'Enter', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    ['keydown', 'keyup'].forEach(function (type) {
+        window.addEventListener(type, function (e) {
+            if (!e.isTrusted || document.activeElement !== document.body || keys.indexOf(e.key) < 0) return;
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+            var host = document.getElementById('composeApp');
+            var canvas = host && host.shadowRoot && host.shadowRoot.querySelector('canvas');
+            if (!canvas) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (canvas.focus) canvas.focus({ preventScroll: true });
+            canvas.dispatchEvent(new KeyboardEvent(type, { key: e.key, code: e.code, keyCode: e.keyCode, which: e.which,
+                shiftKey: e.shiftKey, repeat: e.repeat, bubbles: true, cancelable: true, composed: true }));
+        }, true);
+    });
+})()""",
+    )
+}
 
 private fun resourceVersion(): String = js("document.documentElement.dataset.resources || ''")
 

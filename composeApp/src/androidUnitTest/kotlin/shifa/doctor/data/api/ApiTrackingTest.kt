@@ -133,6 +133,11 @@ class ApiTrackingTest {
             endpointLabel("/api/ai/draft/9f1c2d3e-aaaa-bbbb-cccc-1234567890ab/confirm"),
         ).isEqualTo("ai/draft/{id}/confirm")
         assertThat(endpointLabel("/api/patients/ali")).isEqualTo("patients/{id}")
+        // Finances: a payment reference is an id.
+        assertThat(endpointLabel("/api/clinics/3/finance/payment-history/PAY-12/refunds"))
+            .isEqualTo("clinics/{id}/finance/payment-history/{id}/refunds")
+        assertThat(endpointLabel("/api/clinics/3/finance/appointments/77/confirm-payment"))
+            .isEqualTo("clinics/{id}/finance/appointments/{id}/confirm-payment")
     }
 
     @Test

@@ -48,6 +48,7 @@ enum class KpiTone(
 /**
  * `.dr-kpi`: a KPI tile (Home, Clinic, Finance, Tasks). Value in tabular numerals, 24/28 at phone width.
  * [delta] with [deltaUp] draws the trend arrow (teal up, red down) and [deltaNote] the muted "vs last week".
+ * [note] is a muted explanation under everything else; it is never cut, because it says how to read the figure.
  */
 @Composable
 fun KpiCard(
@@ -59,6 +60,7 @@ fun KpiCard(
     delta: String? = null,
     deltaUp: Boolean = true,
     deltaNote: String? = null,
+    note: String? = null,
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
@@ -126,6 +128,13 @@ fun KpiCard(
                     Text(note, style = ShifaTextStyles.kpiLabel(), color = ShifaColors.Text.Tertiary)
                 }
             }
+        }
+        note?.let {
+            Text(
+                it,
+                style = ShifaTextStyles.kpiLabel(),
+                color = ShifaColors.Text.Tertiary,
+            )
         }
     }
 }

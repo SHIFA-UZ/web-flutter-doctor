@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -49,13 +51,18 @@ import shifa.doctor.data.calendar.chainEnds
 import shifa.doctor.data.calendar.changed
 import shifa.doctor.data.model.ApiException
 import shifa.doctor.data.model.CalendarEntry
+import shifa.doctor.data.model.DoctorService
 import shifa.doctor.data.model.PatientOption
+import shifa.doctor.data.model.PlanServiceOption
 import shifa.doctor.data.patients.PatientsRepository
 import shifa.doctor.data.patients.patientsRepository
 import shifa.doctor.data.profile.profileRepository
+import shifa.doctor.data.services.ServicesRepository
 import shifa.doctor.data.tracking.Tracker
 import shifa.doctor.data.tracking.Tracking
 import shifa.doctor.data.tracking.events.CalendarEvents
+import shifa.doctor.data.treatmentplans.TreatmentPlansRepository
+import shifa.doctor.data.treatmentplans.treatmentPlansRepository
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentBookedFor
 import shifa.doctor.generated.resources.assignPatient
@@ -64,10 +71,17 @@ import shifa.doctor.generated.resources.bookingEndTime
 import shifa.doctor.generated.resources.bookingFailed
 import shifa.doctor.generated.resources.bookingRangeUnavailable
 import shifa.doctor.generated.resources.bookingSameDayPast
+import shifa.doctor.generated.resources.bookingService
+import shifa.doctor.generated.resources.bookingServiceFree
+import shifa.doctor.generated.resources.bookingServiceNone
+import shifa.doctor.generated.resources.bookingServiceNotSaved
+import shifa.doctor.generated.resources.bookingServicePayInClinic
+import shifa.doctor.generated.resources.bookingServicePrice
 import shifa.doctor.generated.resources.clinicAddress
 import shifa.doctor.generated.resources.defaultVisitReason
 import shifa.doctor.generated.resources.durationLabelShort
 import shifa.doctor.generated.resources.failedToLoadPatients
+import shifa.doctor.generated.resources.financesServiceOption
 import shifa.doctor.generated.resources.followUpReasonDefault
 import shifa.doctor.generated.resources.ic_alert_circle_16
 import shifa.doctor.generated.resources.pastSlotCannotAssign
@@ -85,6 +99,7 @@ import shifa.doctor.generated.resources.willBeBookedAsVideoCall
 import shifa.doctor.generated.resources.willBeBookedAtClinic
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
+import shifa.doctor.ui.finances.moneyText
 import shifa.doctor.ui.navigation.Notice
 import shifa.doctor.ui.navigation.ShellNotice
 import shifa.doctor.ui.patients.PatientPickerSheet
@@ -99,21 +114,34 @@ import shifa.doctor.ui.theme.ShifaSize
 import shifa.doctor.ui.theme.ShifaSpacing
 import shifa.doctor.ui.theme.ShifaTextStyles
 import shifa.doctor.ui.widgets.LocalCardOnSurface
+import shifa.doctor.ui.widgets.OptionItem
 import shifa.doctor.ui.widgets.ShifaBanner
 import shifa.doctor.ui.widgets.ShifaBannerType
 import shifa.doctor.ui.widgets.ShifaChip
 import shifa.doctor.ui.widgets.ShifaDropdown
 import shifa.doctor.ui.widgets.ShifaInputField
+import shifa.doctor.ui.widgets.ShifaOptionList
 import shifa.doctor.ui.widgets.ShifaPrimaryButton
 import shifa.doctor.ui.widgets.ShifaSection
 import shifa.doctor.ui.widgets.ShifaSettingsItem
+import shifa.doctor.ui.widgets.ShifaSheetHost
 import shifa.doctor.ui.widgets.ShifaSubHeader
+import shifa.doctor.ui.widgets.ShifaTray
 import shifa.doctor.utils.PracticeClock
 import shifa.doctor.utils.displayDate
 import shifa.doctor.utils.displayTime
 import shifa.doctor.utils.displayTimeRange
 import shifa.doctor.utils.tr
 import kotlin.time.Duration.Companion.seconds
+
+/** One row of the service picker (D7). Exactly one of the two ids is set. [priceMinor] 0 = free; a preview only. */
+data class BookingService(
+    val serviceId: Long? = null,
+    val catalogItemId: Long? = null,
+    val title: String,
+    val priceMinor: Long,
+    val currency: String? = null,
+)
 
 data class BookingUiState(
     val slot: CalendarEntry.FreeSlot,
@@ -144,6 +172,10 @@ data class BookingUiState(
     val askDiscard: Boolean = false,
     val closed: Boolean = false,
     val now: Instant = clock.nowInstant(),
+    // D7: the services the booking can carry; null = not read, or the read failed (the row stays hidden).
+    val services: List<BookingService>? = null,
+    val service: BookingService? = null,
+    val pickingService: Boolean = false,
 ) {
     val date: LocalDate get() = clock.local(slot.start).date
 
@@ -198,7 +230,8 @@ data class BookingUiState(
                 video != presetVideo ||
                 reason != defaultReason ||
                 start.start != slot.start ||
-                end != slot.end
+                end != slot.end ||
+                service != null
 
     val shown: List<PatientOption> get() = patients.orEmpty().matching(query)
 }
@@ -223,6 +256,8 @@ class BookingViewModel(
     video: Boolean = false,
     // Booking on a colleague's behalf (CAL-10): their day, `resourceDoctorId`, the clinic as the venue.
     private val scope: CalendarScope? = null,
+    private val services: ServicesRepository = ServicesRepository(),
+    private val plans: TreatmentPlansRepository = treatmentPlansRepository,
     private val tracker: Tracker = Tracking,
     // A visit's Book follow-up (flow 05/14): its success says when it is booked.
     private val followUp: Boolean = false,
@@ -254,7 +289,48 @@ class BookingViewModel(
 
     init {
         // The picker opens instantly when the list is already there (04/06 §6 target).
-        if (!_state.value.pastDay) loadPatients()
+        if (!_state.value.pastDay) {
+            loadPatients()
+            loadServices()
+        }
+    }
+
+    /**
+     * D7: the doctor's own services on the own calendar, the clinic's plan services for that doctor on a colleague's or
+     * a staff booking; a scope without a clinic has none. A failed read leaves the row hidden: the service is optional.
+     */
+    private fun loadServices() {
+        val scope = scope
+        val locationId = _state.value.slot.locationId
+        viewModelScope.launch {
+            val list =
+                when {
+                    scope == null ->
+                        services.services().map { all ->
+                            all.filter { it.isActive }.mapNotNull { it.forBooking(locationId) }
+                        }
+                    scope.clinicId != null ->
+                        plans.planServices(scope.clinicId, listOf(scope.doctorId)).map { rows ->
+                            rows.filter { it.active }.mapNotNull { it.forBooking() }
+                        }
+                    else -> return@launch
+                }
+            list.onSuccess { l -> _state.update { it.copy(services = l) } }
+        }
+    }
+
+    fun openServicePicker() {
+        if (!_state.value.saving) _state.update { it.copy(pickingService = true) }
+    }
+
+    /** Clinic or video; a video booking carries no service (the server refuses a priced one). Locked while saving. */
+    fun pickVideo(video: Boolean) {
+        if (!_state.value.saving) _state.update { it.copy(video = video, service = it.service.takeUnless { video }) }
+    }
+
+    /** Null = "No service". Locked while the request runs, like the place chips. */
+    fun pickService(service: BookingService?) {
+        if (!_state.value.saving) _state.update { it.copy(service = service, pickingService = false) }
     }
 
     /** Follows the day in the cache and the clock while the screen is shown (see AppointmentPanelViewModel). */
@@ -350,6 +426,7 @@ class BookingViewModel(
         val patient = s.patient
         val id = patient?.id
         if (id == null) return _state.update { it.copy(patientMissing = true) }
+        val service = s.service.takeUnless { s.video }
         _state.update { it.copy(saving = true, banner = null) }
         val request =
             BookRequest(
@@ -362,16 +439,31 @@ class BookingViewModel(
                 location = if (s.video) VIDEO_LOCATION else s.start.locationLabel ?: scope?.venue ?: CLINIC_LOCATION,
                 locationId = s.start.locationId.takeUnless { s.video },
                 resourceDoctorId = scope?.doctorId,
+                // Never with a video booking (the server refuses a priced one); never a price.
+                serviceId = service?.serviceId,
+                catalogItemId = service?.catalogItemId,
             )
         viewModelScope.launch {
-            val result = appointments.book(request)
+            // With a service the answer is read: an older backend ignores it and books without a payment.
+            val result =
+                if (service != null) {
+                    appointments.bookWithService(
+                        request,
+                    )
+                } else {
+                    appointments.book(request).map { true }
+                }
             // Taken or not, the day is read again: a conflict shows why, a lost answer may hide a booking.
             calendar.changed(s.clock, s.date, doctorId = scope?.doctorId)
             result.fold(
-                onSuccess = {
-                    tracker.track(CalendarEvents.AppointmentBooked(entry, s.video, scope != null, s.minutes))
+                onSuccess = { stored ->
+                    tracker.track(
+                        CalendarEvents.AppointmentBooked(entry, s.video, scope != null, s.minutes, service != null),
+                    )
                     ShellNotice.pending.value =
-                        if (followUp) {
+                        if (!stored) {
+                            Notice(Res.string.bookingServiceNotSaved)
+                        } else if (followUp) {
                             val at = s.clock.local(s.start.start)
                             Notice(
                                 Res.string.appointmentBookedFor,
@@ -384,7 +476,8 @@ class BookingViewModel(
                     _state.update { it.copy(saving = false, closed = true) }
                 },
                 onFailure = { e ->
-                    val taken = e is ApiException && e.status in setOf(400, 409)
+                    // With a service a 400 is the service refused (BE-W11): the general text, the service stays chosen.
+                    val taken = e is ApiException && (e.status == 409 || e.status == 400 && service == null)
                     tracker.track(
                         CalendarEvents.BookingFailed(
                             if (taken) "slot_taken" else e.toFailureReason(),
@@ -420,6 +513,24 @@ class BookingViewModel(
 
         // The notice is shown later in the shell: the name goes as it is (a nameless patient by number).
         fun name(p: PatientOption) = p.name?.takeIf { it.isNotBlank() } ?: "#${p.id}"
+
+        /**
+         * The price the server would snapshot (BE-W11): free = 0; else the row for [locationId], else the general row.
+         * A priced service with neither is left out (the server refuses it).
+         */
+        fun DoctorService.forBooking(locationId: Long?): BookingService? {
+            val row = prices.firstOrNull { it.locationId == locationId } ?: prices.firstOrNull { it.locationId == null }
+            if (isFreeConsultation) return BookingService(id, null, title, 0, row?.currency)
+            return row?.let { BookingService(id, null, title, it.amountMinor, it.currency) }
+        }
+
+        /** A catalogue row is sent as `catalogItemId`, a doctor-service row as `serviceId`; any other row is left out. */
+        fun PlanServiceOption.forBooking(): BookingService? {
+            val catalog = catalogItemId.takeIf { kind == "CLINIC_CATALOG" }
+            val service = doctorServiceId.takeIf { kind == "DOCTOR_SERVICE" }
+            if (catalog == null && service == null) return null
+            return BookingService(service, catalog, title, defaultPriceMinor, currency)
+        }
     }
 }
 
@@ -462,6 +573,9 @@ fun BookingScreen(
             patientCreated = viewModel::patientCreated,
             retryPatients = viewModel::loadPatients,
             book = viewModel::book,
+            openServicePicker = viewModel::openServicePicker,
+            pickService = viewModel::pickService,
+            video = viewModel::pickVideo,
         ),
     )
     // The stateful create sheet lives here, not in the stateless content (PAT-04).
@@ -481,6 +595,9 @@ class BookingActions(
     val patientCreated: (shifa.doctor.data.model.Patient) -> Unit = {},
     val retryPatients: () -> Unit = {},
     val book: () -> Unit = {},
+    val openServicePicker: () -> Unit = {},
+    val pickService: (BookingService?) -> Unit = {},
+    val video: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -527,6 +644,7 @@ fun BookingContent(
         }
     }
     if (state.picking) PatientPicker(state, actions)
+    if (state.pickingService) ServicePicker(state, actions)
     if (state.askDiscard) {
         DiscardChangesSheet(
             onDiscard = { actions.ui { it.copy(askDiscard = false, closed = true) } },
@@ -598,12 +716,12 @@ private fun Form(
                     ShifaChip(
                         tr(Res.string.clinicAddress),
                         !state.video,
-                        { if (!state.saving) actions.ui { it.copy(video = false) } },
+                        { actions.video(false) },
                     )
                     ShifaChip(
                         tr(Res.string.videoCall),
                         state.video,
-                        { if (!state.saving) actions.ui { it.copy(video = true) } },
+                        { actions.video(true) },
                     )
                 }
             }
@@ -614,6 +732,7 @@ private fun Form(
             )
         }
     }
+    if (!state.video && !state.services.isNullOrEmpty()) ServiceCard(state, actions)
     TimeCard(state, actions)
     ShifaInputField(
         state.reason,
@@ -622,6 +741,66 @@ private fun Form(
         Modifier.fillMaxWidth(),
         enabled = !state.saving,
     )
+}
+
+/** D7: the optional service; its price is a preview, the server snapshots its own. */
+@Composable
+private fun ServiceCard(
+    state: BookingUiState,
+    actions: BookingActions,
+) = ShifaSection(null) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
+        val service = state.service
+        ShifaSettingsItem(
+            tr(Res.string.bookingService),
+            actions.openServicePicker,
+            subtitle = service?.title ?: tr(Res.string.bookingServiceNone),
+            divider = false,
+        )
+        if (service != null) {
+            Text(
+                tr(Res.string.bookingServicePrice, moneyText(service.priceMinor, service.currency)),
+                style = ShifaTextStyles.dialogBody(),
+                color = ShifaColors.Text.Primary,
+            )
+            Text(
+                tr(if (service.priceMinor > 0) Res.string.bookingServicePayInClinic else Res.string.bookingServiceFree),
+                style = ShifaTextStyles.metaSmall(),
+                color = ShifaColors.Text.Secondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServicePicker(
+    state: BookingUiState,
+    actions: BookingActions,
+) = ShifaSheetHost({ actions.ui { it.copy(pickingService = false) } }) { ServicePickerTray(state, actions) }
+
+/** "No service" first, then "{title} · {price}". Drawn without its host in previews. */
+@Composable
+internal fun ServicePickerTray(
+    state: BookingUiState,
+    actions: BookingActions,
+) {
+    val list = state.services.orEmpty()
+    ShifaTray(tr(Res.string.bookingService), { actions.ui { it.copy(pickingService = false) } }) {
+        val items =
+            listOf(OptionItem(tr(Res.string.bookingServiceNone), selected = state.service == null)) +
+                list.map {
+                    OptionItem(
+                        tr(Res.string.financesServiceOption, it.title, moneyText(it.priceMinor, it.currency)),
+                        selected = it == state.service,
+                    )
+                }
+        ShifaOptionList(
+            items,
+            { i -> actions.pickService(list.getOrNull(i - 1)) },
+            Modifier.heightIn(max = ShifaSize.S320).verticalScroll(rememberScrollState()),
+            role = Role.RadioButton,
+        )
+    }
 }
 
 @Composable

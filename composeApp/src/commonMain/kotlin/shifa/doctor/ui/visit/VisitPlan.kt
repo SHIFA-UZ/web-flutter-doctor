@@ -8,7 +8,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
+import shifa.doctor.data.api.newIdempotencyKey
+import shifa.doctor.data.api.overOutstanding
+import shifa.doctor.data.api.refusedForSure
 import shifa.doctor.data.api.requestId
+import shifa.doctor.data.api.toMoneyWriteMessage
 import shifa.doctor.data.api.toUserMessage
 import shifa.doctor.data.appointments.appointmentsRepository
 import shifa.doctor.data.clinics.ClinicsRepository
@@ -17,7 +21,6 @@ import shifa.doctor.data.finance.FinanceRepository
 import shifa.doctor.data.finance.RecordPayment
 import shifa.doctor.data.finance.financeRepository
 import shifa.doctor.data.forms.DentalChartCodec
-import shifa.doctor.data.model.ApiException
 import shifa.doctor.data.model.FulfillmentCandidate
 import shifa.doctor.data.model.LineStatus
 import shifa.doctor.data.model.PlanLine
@@ -30,7 +33,10 @@ import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.appointmentPlanApplyFailed
 import shifa.doctor.generated.resources.appointmentPlanLoadFailed
 import shifa.doctor.generated.resources.appointmentPlanPaymentFailed
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
+import shifa.doctor.generated.resources.paymentOverOutstanding
 import shifa.doctor.generated.resources.plansLoadFailed
+import shifa.doctor.ui.clinic.unverifiedPlans
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.utils.Money
 
@@ -43,11 +49,15 @@ enum class PayMethod(
     Transfer("TRANSFER"),
 }
 
-/** A payment sent: the matching ledger rows (this visit, plan, amount, method) before it, to recognise it after. */
+/**
+ * A payment sent, kept while its outcome is unknown: a retry sends the same body ([allowOver] frozen) with the same
+ * idempotency [key], so the server records it once.
+ */
 data class PaymentAttempt(
     val minor: Long,
     val method: PayMethod,
-    val rowsBefore: Int,
+    val allowOver: Boolean,
+    val key: String = newIdempotencyKey(),
 )
 
 data class VisitPlanState(
@@ -74,8 +84,12 @@ data class VisitPlanState(
     val sheet: String? = null,
     // Ticks were applied to the selected plan in this visit.
     val ticksApplied: Boolean = false,
-    // A payment sent whose answer didn't say whether it was recorded; amount and method are held until End checks.
+    // A payment sent whose answer didn't say whether it was recorded; amount and method are held until End retries.
     val attempt: PaymentAttempt? = null,
+    // Refused as more than the outstanding: the next End asks "Record anyway" and sends `allowOverpayment = true`.
+    val overRefused: Boolean = false,
+    // The plan couldn't be read after the payment: paid and outstanding are the server's last figures, not refreshed.
+    val totalsStale: Boolean = false,
 ) {
     // Something was sent for the selected plan: it can't be swapped for another (it belongs to this one).
     val locked: Boolean get() = ticksApplied || attempt != null || recorded != null
@@ -193,6 +207,7 @@ class VisitPlan(
                 linesError = null,
                 ticks = emptySet(),
                 amount = "",
+                overRefused = false,
             )
         }
         if (id != null) loadLines()
@@ -211,6 +226,7 @@ class VisitPlan(
             _state.update {
                 it.copy(
                     detail = detail.getOrNull() ?: it.detail,
+                    totalsStale = it.totalsStale && detail.isFailure,
                     candidates = candidates.getOrNull() ?: it.candidates,
                     linesError =
                         failure?.let { e ->
@@ -245,7 +261,7 @@ class VisitPlan(
     /** As typed: anything that isn't an amount (a minus sign too) shows as invalid, never as a different amount. */
     fun amount(text: String) {
         if (_state.value.recorded != null || _state.value.attempt != null) return
-        _state.update { it.copy(amount = text) }
+        _state.update { it.copy(amount = text, overRefused = it.overRefused && text == it.amount) }
     }
 
     fun method(m: PayMethod) =
@@ -255,6 +271,7 @@ class VisitPlan(
             } else {
                 it.copy(
                     method = m,
+                    overRefused = it.overRefused && m == it.method,
                 )
             }
         }
@@ -296,7 +313,10 @@ class VisitPlan(
         }
     }
 
-    /** End's "Recording payment…": once per visit; the failure's message, or null (nothing typed is no payment). */
+    /**
+     * End's "Recording payment…": once per visit; the failure's message, or null (nothing typed is no payment). A
+     * payment whose answer was lost is kept ([VisitPlanState.attempt]); the next End sends it again with the same key.
+     */
     suspend fun recordPayment(): StringResource? {
         val s = _state.value
         if (!s.pendingPayment) return null
@@ -304,64 +324,54 @@ class VisitPlan(
         val clinic = s.clinicId ?: return Res.string.appointmentPlanPaymentFailed
         val currency = s.currency ?: return Res.string.appointmentPlanPaymentFailed
         val minor = s.amountMinor?.takeIf { it > 0 } ?: return Res.string.appointmentPlanPaymentFailed
-        // The ledger makes a row per call (BE-13: no idempotency key yet). A payment whose answer was lost is looked for
-        // there (this visit's rows for this plan, amount and method) before it is sent again, never by the totals.
-        val attempt =
-            s.attempt ?: PaymentAttempt(
-                minor,
-                s.method,
-                ledgerRows(clinic, id, minor, s.method).getOrElse { return Res.string.appointmentPlanPaymentFailed },
-            )
-        if (s.attempt != null) {
-            val now =
-                ledgerRows(clinic, id, attempt.minor, attempt.method).getOrElse {
-                    return Res.string.appointmentPlanPaymentFailed
-                }
-            if (now > attempt.rowsBefore) return recorded(attempt.minor, plans.detail(id).getOrNull())
+        // A payment of this plan with an unknown outcome elsewhere (the ledger, the plan's detail): no new one is sent.
+        // The plan is read instead; a fresh read lifts the lock, as it does there, and the next End may send.
+        if (s.attempt == null && id in unverifiedPlans) {
+            reads++
+            plans.detail(id).onSuccess { d ->
+                unverifiedPlans -= id
+                _state.update { it.copy(detail = d, totalsStale = false) }
+            }
+            return Res.string.paymentOutcomeUnknown
         }
+        val attempt = s.attempt ?: PaymentAttempt(minor, s.method, s.overRefused)
+        // The plan stays locked for the ledger and its detail while this payment is sent and as long as its outcome is
+        // unknown (the attempt is kept); a call cut off mid-send (the visit left) keeps the lock too.
+        unverifiedPlans += id
         _state.update { it.copy(attempt = attempt) }
         finance.recordPayment(
             clinic,
-            RecordPayment(id, attempt.minor, currency, attempt.method.wire, linkedAppointmentId = appointmentId),
+            RecordPayment(
+                id,
+                attempt.minor,
+                currency,
+                attempt.method.wire,
+                linkedAppointmentId = appointmentId,
+                allowOverpayment = attempt.allowOver,
+            ),
+            attempt.key,
         ).getOrElse { e ->
             // A clear refusal (a 4xx) recorded nothing: the amount and the plan are free again to change or clear.
-            if (e is ApiException && e.status in 400..499 && e.status != 408) _state.update { it.copy(attempt = null) }
-            return Res.string.appointmentPlanPaymentFailed
-        }
-        // The new paid and outstanding for the card and the summary; if they can't be read, the payment is added to
-        // the ones known (the summary never shows a payment beside the totals from before it).
-        return recorded(attempt.minor, plans.detail(id).getOrNull())
-    }
-
-    private suspend fun ledgerRows(
-        clinic: Long,
-        planId: Long,
-        minor: Long,
-        method: PayMethod,
-    ): Result<Int> =
-        finance.payments(clinic).map { rows ->
-            rows.count {
-                it.linkedAppointmentId == appointmentId && it.treatmentPlanId == planId && it.amountMinor == minor &&
-                    it.method == method.wire
+            if (e.refusedForSure) {
+                _state.update { it.copy(attempt = null, overRefused = e.overOutstanding) }
+                unverifiedPlans -= id
             }
+            if (e.overOutstanding) return Res.string.paymentOverOutstanding
+            return e.toMoneyWriteMessage(Res.string.appointmentPlanPaymentFailed)
         }
-
-    private fun recorded(
-        minor: Long,
-        fresh: TreatmentPlanDetail?,
-    ): StringResource? {
-        _state.update { s ->
-            val detail =
-                fresh ?: s.detail?.let { d ->
-                    d.copy(
-                        summary =
-                            d.summary.copy(
-                                paidMinor = d.summary.paidMinor + minor,
-                                owedMinor = d.summary.owedMinor - minor,
-                            ),
-                    )
-                }
-            s.copy(recorded = minor, attempt = null, detail = detail)
+        // The new paid and outstanding for the card and the summary; never computed here when they can't be read. A
+        // read of the plan started before the payment is dropped (it would bring back the totals from before it).
+        unverifiedPlans -= id
+        reads++
+        val fresh = plans.detail(id).getOrNull()
+        _state.update {
+            it.copy(
+                recorded = attempt.minor,
+                attempt = null,
+                overRefused = false,
+                detail = fresh ?: it.detail,
+                totalsStale = fresh == null,
+            )
         }
         return null
     }

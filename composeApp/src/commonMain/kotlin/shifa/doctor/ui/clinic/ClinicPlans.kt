@@ -39,10 +39,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import org.jetbrains.compose.resources.StringResource
+import shifa.doctor.data.api.IdempotencyKeys
 import shifa.doctor.data.api.endpointMissing
+import shifa.doctor.data.api.overOutstanding
+import shifa.doctor.data.api.refusedForSure
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toFailureReason
+import shifa.doctor.data.api.toMoneyWriteMessage
 import shifa.doctor.data.api.toUserMessage
+import shifa.doctor.data.api.unsure
 import shifa.doctor.data.clinics.clinicsRepository
 import shifa.doctor.data.finance.FinanceRepository
 import shifa.doctor.data.finance.RecordPayment
@@ -108,6 +113,7 @@ import shifa.doctor.generated.resources.clinicTreatmentPlansUntitled
 import shifa.doctor.generated.resources.clinicTreatmentPlansUpdated
 import shifa.doctor.generated.resources.clinicTreatmentPlansVisitCount
 import shifa.doctor.generated.resources.clinicTreatmentPlansVisits
+import shifa.doctor.generated.resources.close
 import shifa.doctor.generated.resources.dentalGeneralServicesShort
 import shifa.doctor.generated.resources.diagnosis
 import shifa.doctor.generated.resources.draft
@@ -115,6 +121,7 @@ import shifa.doctor.generated.resources.ic_plus_16
 import shifa.doctor.generated.resources.notes
 import shifa.doctor.generated.resources.patient
 import shifa.doctor.generated.resources.patientId
+import shifa.doctor.generated.resources.paymentRecordAnyway
 import shifa.doctor.generated.resources.planCancelBody
 import shifa.doctor.generated.resources.planCancelTitle
 import shifa.doctor.generated.resources.planLineTooth
@@ -673,6 +680,9 @@ data class PlanPaySheet(
     val tried: Boolean = false,
     val busy: Boolean = false,
     val error: CodeBanner? = null,
+    // As `PaySheet`: the answer was lost (locked, Retry or Close), or refused as more than the outstanding.
+    val unsure: Boolean = false,
+    val over: Boolean = false,
 )
 
 data class PlanDetailUiState(
@@ -690,6 +700,8 @@ data class PlanDetailUiState(
     // TP-05: the PDF being made, then the file for the share sheet.
     val exporting: Boolean = false,
     val pdf: PlanPdfFile? = null,
+    // The payment sheet was closed after a lost answer: no payment until the plan was read again.
+    val unverified: Boolean = false,
 )
 
 /** A made plan PDF for the share sheet (compared by identity: each export is shared once). */
@@ -721,9 +733,21 @@ class PlanDetailViewModel(
     // A newer read (after a payment or a status change) wins over an older one still on its way.
     private var generation = 0
 
+    // The open payment sheet's idempotency key: the same for every retry of one payment.
+    private val keys = IdempotencyKeys()
+
     fun load() {
         val gen = ++generation
-        _state.update { it.copy(loading = it.detail == null, error = null, visitsFailed = false) }
+        // A payment of the plan left unverified in the ledger locks it here too, until this read succeeds.
+        val checking = planId in unverifiedPlans
+        _state.update {
+            it.copy(
+                loading = it.detail == null,
+                error = null,
+                visitsFailed = false,
+                unverified = it.unverified || checking,
+            )
+        }
         viewModelScope.launch {
             val visits = repo.visits(planId)
             if (gen == generation) {
@@ -736,7 +760,10 @@ class PlanDetailViewModel(
             val result = repo.detail(planId)
             if (gen != generation) return@launch
             result.fold(
-                { d -> _state.update { it.copy(detail = d, loading = false, notFound = false) } },
+                { d ->
+                    if (checking) unverifiedPlans -= planId
+                    _state.update { it.copy(detail = d, loading = false, notFound = false, unverified = false) }
+                },
                 { e ->
                     _state.update {
                         if (e is ApiException.NotFound) {
@@ -806,25 +833,31 @@ class PlanDetailViewModel(
 
     fun openPay() {
         val p = _state.value.detail?.summary ?: return
+        if (_state.value.unverified || planId in unverifiedPlans) return
         _state.update { it.copy(menu = false, pay = PlanPaySheet(priceText(p.owedMinor.coerceAtLeast(0), p.currency))) }
     }
 
+    /** Locked while sending or after a lost answer; a changed amount is asked about again (`over` off). */
     fun editPay(change: (PlanPaySheet) -> PlanPaySheet) =
         _state.update { s ->
-            s.copy(
-                pay =
-                    s.pay?.let {
-                        change(it).copy(error = null)
-                    },
-            )
+            val sheet = s.pay?.takeUnless { it.busy || it.unsure } ?: return@update s
+            val next = change(sheet)
+            s.copy(pay = next.copy(error = null, over = sheet.over && next.amount == sheet.amount))
         }
 
-    fun closePay() = _state.update { if (it.pay?.busy == true) it else it.copy(pay = null) }
+    fun closePay() {
+        val sheet = _state.value.pay ?: return
+        if (sheet.busy) return
+        keys.done()
+        if (sheet.unsure) unverifiedPlans += planId // the ledger locks it too
+        _state.update { it.copy(pay = null, unverified = it.unverified || sheet.unsure) }
+        if (sheet.unsure) load()
+    }
 
     fun savePay() {
         val sheet = _state.value.pay ?: return
         val plan = _state.value.detail?.summary ?: return
-        if (sheet.busy) return
+        if (sheet.busy || _state.value.unverified || planId in unverifiedPlans) return
         val amount =
             Money.parse(sheet.amount, plan.currency)?.takeIf {
                 it > 0
@@ -842,9 +875,12 @@ class PlanDetailViewModel(
                         sheet.memo.trim().ifEmpty {
                             null
                         },
+                    allowOverpayment = sheet.over,
                 ),
+                keys.current(),
             ).fold(
                 {
+                    keys.done()
                     tracker.track(
                         ClinicEvents.PaymentRecorded(
                             "plan",
@@ -861,18 +897,23 @@ class PlanDetailViewModel(
                     load()
                 },
                 { e ->
+                    if (e.refusedForSure) keys.done()
                     tracker.track(ClinicEvents.PaymentFailed("plan", sheet.method.trackName(), e.toFailureReason()))
                     _state.update { s ->
                         s.copy(
                             pay =
-                                s.pay?.copy(
-                                    busy = false,
-                                    error =
-                                        CodeBanner(
-                                            e.toUserMessage(Res.string.clinicFinancePaymentFailed),
-                                            requestId = e.requestId,
-                                        ),
-                                ),
+                                s.pay?.let {
+                                    it.copy(
+                                        busy = false,
+                                        unsure = e.unsure(it.unsure),
+                                        over = it.over || e.overOutstanding,
+                                        error =
+                                            CodeBanner(
+                                                e.toMoneyWriteMessage(Res.string.clinicFinancePaymentFailed),
+                                                requestId = e.requestId,
+                                            ),
+                                    )
+                                },
                         )
                     }
                 },
@@ -1140,7 +1181,7 @@ fun PlanDetailContent(
         }
     }
     state.statusSheet?.let { StatusSheetView(it, state.busy, actions.statusSheet, actions.setStatus) }
-    if (state.menu && plan != null) PlanMenu(plan, clinic, actions)
+    if (state.menu && plan != null) PlanMenu(plan, clinic, actions, payable = !state.unverified)
     state.pay?.let { sheet -> plan?.let { PlanPayView(sheet, it, actions) } }
 }
 
@@ -1195,7 +1236,12 @@ private fun ColumnScope.PlanBody(
             }
         }
         if (clinic.mayManageFinance && p.owedMinor > 0 && p.status != PlanStatus.Cancelled) {
-            ShifaPrimaryButton(tr(Res.string.clinicFinancePaymentDialogTitle), actions.openPay, Modifier.fillMaxWidth())
+            ShifaPrimaryButton(
+                tr(Res.string.clinicFinancePaymentDialogTitle),
+                actions.openPay,
+                Modifier.fillMaxWidth(),
+                enabled = !state.unverified,
+            )
         }
     }
     // The chart when lines carry teeth (read-only: done, part done or planned per tooth).
@@ -1385,12 +1431,14 @@ private fun PlanMenu(
     plan: TreatmentPlanSummary,
     clinic: MyClinic,
     actions: PlanDetailActions,
+    // False while a lost payment's plan is read again: no Record payment until then.
+    payable: Boolean,
 ) = ProfileSheet({ actions.menu(false) }) {
     ShifaTray(tr(Res.string.planOptions), { actions.menu(false) }) {
         ShifaSettingsItem(tr(Res.string.clinicChangeStatus), {
             actions.statusSheet(StatusSheet(plan))
         })
-        val pay = clinic.mayManageFinance && plan.owedMinor > 0 && plan.status != PlanStatus.Cancelled
+        val pay = payable && clinic.mayManageFinance && plan.owedMinor > 0 && plan.status != PlanStatus.Cancelled
         ShifaSettingsItem(tr(Res.string.clinicTreatmentPlanExportPdf), actions.exportPdf, divider = pay)
         if (pay) {
             ShifaSettingsItem(tr(Res.string.clinicFinancePaymentDialogTitle), actions.openPay, divider = false)
@@ -1404,12 +1452,19 @@ private fun PlanPayView(
     plan: TreatmentPlanSummary,
     actions: PlanDetailActions,
 ) = ProfileSheet({ actions.closePay() }, confirmHide = { !sheet.busy }) {
+    val editable = !sheet.busy && !sheet.unsure
     ShifaDialogSheet(
         tr(Res.string.clinicFinancePaymentDialogTitle),
-        tr(Res.string.clinicFinancePaymentConfirm),
+        tr(
+            when {
+                sheet.unsure -> Res.string.retry
+                sheet.over -> Res.string.paymentRecordAnyway
+                else -> Res.string.clinicFinancePaymentConfirm
+            },
+        ),
         actions.savePay,
         body = listOfNotNull(plan.patientName, plan.title).joinToString(" · "),
-        cancelText = tr(Res.string.cancel),
+        cancelText = tr(if (sheet.unsure) Res.string.close else Res.string.cancel),
         onCancel = actions.closePay,
         confirmLoading = sheet.busy,
     ) {
@@ -1432,16 +1487,16 @@ private fun PlanPayView(
             Modifier.fillMaxWidth(),
             supportingText = if (bad) tr(Res.string.clinicFinanceInvalidAmount) else null,
             isError = bad,
-            enabled = !sheet.busy,
+            enabled = editable,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         )
-        MethodChips(sheet.method, !sheet.busy) { m -> actions.editPay { it.copy(method = m) } }
+        MethodChips(sheet.method, editable) { m -> actions.editPay { it.copy(method = m) } }
         ShifaInputField(
             sheet.memo,
             { v -> actions.editPay { it.copy(memo = v.take(MEMO_CHARS)) } },
             tr(Res.string.clinicFinancePaymentMemoLabel),
             Modifier.fillMaxWidth(),
-            enabled = !sheet.busy,
+            enabled = editable,
         )
         sheet.error?.let { e -> codeBanner(e)?.let { it() } }
     }

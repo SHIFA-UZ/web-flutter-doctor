@@ -24,6 +24,7 @@ enum class TrackScreen(
     Patients("patients"),
     Chat("chat"),
     Clinic("clinic"),
+    Finances("finances"),
     Tasks("tasks"),
     Reports("reports"),
     Notifications("notifications"),
@@ -92,4 +93,9 @@ enum class TrackScreen(
     FinanceEarnings("finance_earnings"),
     FinanceRecords("finance_records"),
     FinancePayments("finance_payments"),
+
+    // … and the Finances page's tabs (`FinancesTab`).
+    FinancesInsights("finances_insights"),
+    FinancesApprovals("finances_approvals"),
+    FinancesHistory("finances_history"),
 }

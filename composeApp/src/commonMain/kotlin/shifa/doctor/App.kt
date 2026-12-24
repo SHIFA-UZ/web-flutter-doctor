@@ -62,6 +62,7 @@ import shifa.doctor.ui.widgets.LocalActivity
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.TrackScreenView
 import shifa.doctor.ui.widgets.trackActivity
+import shifa.doctor.ui.widgets.trackKeyboardInput
 import shifa.doctor.utils.LocalUzbekCyrillic
 import shifa.doctor.utils.ProvideAppLocale
 import shifa.doctor.utils.ResourceWarmup
@@ -117,7 +118,10 @@ fun App() {
                 val demo by DemoMode.enabled.collectAsState()
                 val backend by BackendChoice.current.collectAsState()
                 LaunchedEffect(demo, backend) { Tracking.refresh() } // demo data and the dev backend are never tracked
-                key(demo, backend) { ScopedViewModels { AppScreens() } }
+                // The focus ring shows only after keyboard input (ShifaPrimaryButton).
+                Box(Modifier.fillMaxSize().trackKeyboardInput(), propagateMinConstraints = true) {
+                    key(demo, backend) { ScopedViewModels { AppScreens() } }
+                }
             }
         }
     }
@@ -306,7 +310,7 @@ private fun AppScreens() {
 
 private fun debugLink(open: () -> Unit): @Composable () -> Unit = { ShifaLink("Debug menu", open) }
 
-private fun scopedOwner() =
+internal fun scopedOwner() =
     object : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
     }

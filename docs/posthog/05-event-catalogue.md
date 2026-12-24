@@ -3,9 +3,12 @@
 Generated 2026-11-11 from the code on `feature/posthog-tracking` (`data/tracking/events/*.kt`, `TrackScreen.kt`;
 "fired from" is every file in `commonMain` that builds the event, with the class around the call when it differs
 from the file). The code is the source of truth: when it changes, regenerate this file rather than editing it by hand.
+**Edited by hand on 2026-12-22** (finance plan DOC-12): `scripts/` has no generator, so the Finances events, their
+screen ids and `appointment_booked`'s `with_service` were added in the same format from the code on
+`feature/finances-approvals`.
 How events are added is in `03-developer-guide.md`; the plan and decisions in `00-plan.md`.
 
-- **262 events** in 12 group files, **71 screen ids** (sent as `$screen` views, `$screen_name` = the id).
+- **278 events** in 13 group files, **75 screen ids** (sent as `$screen` views, `$screen_name` = the id).
 - Every event also carries the super properties `app = doctor` and `app_language` (`Tracking.start`) and the SDK's
   own platform properties; they are not repeated here. A property whose value is null is left out of the event. An enum type (`TrackingRole`,
   `VisitKind`, …) is sent as its `trackName()`, a lower-case word.
@@ -29,6 +32,8 @@ confirm these UZS ranges before release** (runbook §4); changing them changes o
 | `profile_service_saved` | `price_bucket` | `ServicesScreen` (ServicesViewModel) |
 | `subscription_checkout_opened` | `price_bucket` | `BillingScreen` (BillingViewModel) |
 | `visit_payment_recorded` | `amount_bucket` | `VisitViewModel` |
+| `finances_payment_confirmed` | `amount_bucket` | `ConfirmPaymentSheet` (ConfirmPaymentViewModel) |
+| `finances_refund_recorded` | `amount_bucket` | `RefundStep` (RefundViewModel) |
 
 ## ApiEvents (`ApiEvents.kt`)
 
@@ -75,7 +80,7 @@ Group B3: calendar, booking, blocked time, schedule and locations (`ui/calendar`
 
 | Event | Properties (name: type) | Fired from | Notes and allowed values |
 |---|---|---|---|
-| `appointment_booked` | `entry`: String<br>`is_video`: Boolean<br>`is_on_behalf`: Boolean<br>`minutes`: Int | `BookingScreen` (BookingViewModel), `ThreadViewModel` | An appointment was booked. [entry]: `calendar` (calendar, Home's agenda, a colleague's schedule) / `patient` (a patient's record or the visit) / `home_video` (Home's Video Call chip) / `intelligence` (a Shifa AI card). [minutes]: the booked length. |
+| `appointment_booked` | `entry`: String<br>`is_video`: Boolean<br>`is_on_behalf`: Boolean<br>`minutes`: Int<br>`with_service`: Boolean = false | `BookingScreen` (BookingViewModel), `ThreadViewModel` | An appointment was booked. [entry]: `calendar` (calendar, Home's agenda, a colleague's schedule) / `patient` (a patient's record or the visit) / `home_video` (Home's Video Call chip) / `intelligence` (a Shifa AI card). [minutes]: the booked length. [withService]: a service was chosen in the booking form (D7); always false from `ThreadViewModel`. |
 | `booking_failed` | `reason`: String<br>`entry`: String<br>`is_video`: Boolean<br>`is_on_behalf`: Boolean | `BookingScreen` (BookingViewModel), `ThreadViewModel` | FIXED NAME, shared with the patient app and watched by the "Booking failing" alert: every way an appointment is booked sends this one event when the booking did not happen. [reason]: `slot_taken` (400 / 409, as in the patient app) / `past_day` (the day ended before Book) / a `toFailureReason()` word. [entry]: as [AppointmentBooked]. |
 | `appointment_rescheduled` | `is_video`: Boolean<br>`is_on_behalf`: Boolean<br>`entry`: String = "calendar" | `AppointmentPanel` (AppointmentPanelViewModel), `ThreadViewModel` | Moved to another free slot. [entry]: `calendar` (the appointment panel) / `intelligence` (a Shifa Intelligence card). |
 | `appointment_reschedule_failed` | `reason`: String<br>`is_on_behalf`: Boolean<br>`entry`: String = "calendar" | `AppointmentPanel` (AppointmentPanelViewModel), `ThreadViewModel` | [reason]: a `toFailureReason()` word (`conflict` / `validation`: the slot was taken meanwhile). |
@@ -196,6 +201,28 @@ Group B5: documents, forms (025-2) and the clinical engine (`ui/documents`, `for
 | `form_signature_request_failed` | `form_type`: String<br>`reason`: String | `FormEditorViewModel` | [reason]: `incomplete` / a `toFailureReason()` word (the silent save first, or the request). |
 | `clinical_engine_applied` | `chips_bucket`: String | `ClinicalPanel` (ClinicalPanelViewModel) | The clinical engine wrote its texts; [chipsBucket]: the picked chips as a `countBucket` range. |
 | `clinical_engine_apply_failed` | `reason`: String | `ClinicalPanel` (ClinicalPanelViewModel) | [reason]: a `toFailureReason()` word. |
+
+## FinancesEvents (`FinancesEvents.kt`)
+
+Finance plan DOC-2 (2026-12-22): the Finances page, its tabs and sheets, and the payment actions of the appointment panel (`ui/finances`, `ui/calendar/AppointmentPanel.kt`). Never a reference, a name, a note or an amount: amounts only as `amount_bucket`. Channel values are lower case. [reason] is always a `toFailureReason()` word (`network`, `timeout`, `forbidden`, `not_found`, `conflict`, `validation`, `server`, …).
+
+| Event | Properties (name: type) | Fired from | Notes and allowed values |
+|---|---|---|---|
+| `finances_tab_selected` | `tab`: String<br>`source`: String | `FinancesScreen` (FinancesViewModel) | [tab]: `insights` / `approvals` / `history`; [source]: `tap` / `link` (a link from the appointment panel or an address, and "View in History"). The first tab chosen by the count sends nothing. |
+| `finances_no_access_shown` | `source`: String | `FinancesScreen` (FinancesViewModel) | The no-access state appeared. [source]: `role` (no clinic gives access) / `forbidden` (a 403 arrived). |
+| `finances_approvals_filtered` | `filter`: String<br>`has_search`: Boolean<br>`has_doctor`: Boolean<br>`has_service`: Boolean | `FinancesApprovals` (ApprovalsViewModel) | A filter of Approvals changed. [filter]: `all` / `today` / `upcoming` / `overdue`. |
+| `finances_payment_confirmed` | `source`: String<br>`method`: String<br>`amount_bucket`: String?<br>`is_adjusted`: Boolean<br>`has_receipt`: Boolean<br>`has_reference`: Boolean | `ConfirmPaymentSheet` (ConfirmPaymentViewModel) | A clinic payment was confirmed (the 200 of confirm-payment; never for 409 `PAYMENT_ALREADY_CONFIRMED`). [source]: `approvals` / `appointment`; [method]: `cash` / `card_external` / `transfer`; [isAdjusted]: the amount differs from the booked price; [hasReceipt]: a file was chosen (its upload is `finances_receipt_attached` / `_failed`). |
+| `finances_payment_confirm_failed` | `source`: String<br>`method`: String<br>`reason`: String | `ConfirmPaymentSheet` (ConfirmPaymentViewModel) | Every failed confirm, an unknown outcome included. A 409 `PAYMENT_ALREADY_CONFIRMED` (another payment exists) arrives here as `conflict`. [source], [method] as above. |
+| `finances_not_collected_marked` | `source`: String | `ConfirmPaymentSheet` (NotCollectedViewModel) | [source]: `approvals` / `appointment`. |
+| `finances_not_collected_failed` | `source`: String<br>`reason`: String | `ConfirmPaymentSheet` (NotCollectedViewModel) | [source] as above. |
+| `finances_receipt_attached` | `source`: String | `ConfirmPaymentSheet` (ConfirmPaymentViewModel), `PaymentDetailSheet` (PaymentDetailViewModel), `AppointmentPanel` (AppointmentPanelViewModel) | A receipt file was uploaded. [source]: `confirm` / `detail` / `appointment`. |
+| `finances_receipt_attach_failed` | `source`: String<br>`reason`: String | `ConfirmPaymentSheet` (ConfirmPaymentViewModel), `PaymentDetailSheet` (PaymentDetailViewModel), `AppointmentPanel` (AppointmentPanelViewModel) | [source] as above. A file refused by the app's own check (type, 10 MB) sends nothing. |
+| `finances_payment_opened` | `source`: String | `FinancesHistory` (HistoryViewModel), `AppointmentPanel` (AppointmentPanelViewModel) | [source]: `history` (a row tapped) / `link` (History focused on a payment by a link) / `appointment` ("To payment" in the panel). `approvals` is declared but not sent in this version (Approvals' "View in History" sends `finances_tab_selected(history, link)`). |
+| `finances_history_filtered` | `channel`: String<br>`status`: String<br>`period`: String<br>`has_search`: Boolean<br>`has_doctor`: Boolean | `FinancesHistory` (HistoryViewModel) | [channel]: `all` / `app` / `clinic`; [status]: `all` / `paid` / `partially_refunded` / `refunded`; [period]: `all` / `mtd` / `30d` / `3m` / `6m`. |
+| `finances_history_sorted` | `column`: String<br>`descending`: Boolean | `FinancesHistory` (HistoryViewModel) | [column]: the History `sort` value in snake case: `ref` / `patient` / `appointment` / `service` / `amount` / `channel` / `status` (the table's sortable headers). |
+| `finances_refund_recorded` | `route`: String<br>`amount_bucket`: String?<br>`is_full`: Boolean<br>`refund_reason`: String | `RefundStep` (RefundViewModel) | [route]: `clinic` (the only route sent in this version; `card` reserved); [isFull]: the whole payment refunded at once; [refundReason]: `none` / `visit_cancelled` / `service_not_provided` / `overcharge` / `patient_complaint` / `other`. |
+| `finances_refund_failed` | `route`: String<br>`reason`: String | `RefundStep` (RefundViewModel) | Every failed refund, an unknown outcome and a 409 `CONFLICT` (`conflict`) included. [route] as above. |
+| `finances_insights_filtered` | `period`: String<br>`channel`: String<br>`has_doctor`: Boolean | `FinancesInsights` (InsightsViewModel) | [period]: `30d` / `mtd` / `3m` / `6m`; [channel]: `all` / `app` / `clinic`. A currency change sends it too. |
 
 ## HomeEvents (`HomeEvents.kt`)
 
@@ -397,6 +424,7 @@ ownership table in `03-developer-guide.md` §2; "sent from" is the file that nam
 | `patients` | `Patients` | shell (A6) | `ShellViewModel` |
 | `chat` | `Chat` | shell (A6) | `ShellViewModel` |
 | `clinic` | `Clinic` | shell (A6) | `ShellViewModel` |
+| `finances` | `Finances` | shell (A6) | `ShellViewModel` |
 | `tasks` | `Tasks` | shell (A6) | `ShellViewModel` |
 | `reports` | `Reports` | shell (A6) | `ShellViewModel` |
 | `notifications` | `Notifications` | shell (A6) | `ShellViewModel` |
@@ -455,3 +483,6 @@ ownership table in `03-developer-guide.md` §2; "sent from" is the file that nam
 | `finance_earnings` | `FinanceEarnings` | B8 | `ClinicFinanceViews` |
 | `finance_records` | `FinanceRecords` | B8 | `ClinicFinanceViews` |
 | `finance_payments` | `FinancePayments` | B8 | `ClinicFinanceViews` |
+| `finances_insights` | `FinancesInsights` | Finances (DOC-2) | `FinancesScreen` |
+| `finances_approvals` | `FinancesApprovals` | Finances (DOC-2) | `FinancesScreen` |
+| `finances_history` | `FinancesHistory` | Finances (DOC-2) | `FinancesScreen` |

@@ -287,6 +287,11 @@ internal fun FinanceRecordSheetPreview() =
         }
     }
 
+// "Pay full" asks first: the amount, the patient and the method, then Save payment or Cancel.
+@Composable
+internal fun FinanceFullPayConfirmPreview() =
+    PreviewTheme { FullPayDialog(FullPay(previewLedger[1], PayMethod.Cash), FinanceActions()) }
+
 private val previewPlan =
     shifa.doctor.data.model.TreatmentPlanSummary(
         501, 2, 12, "Jasur Karimov", attendingDoctorName = "Aziza Karimova", title = "Treatment of 36 and 46",

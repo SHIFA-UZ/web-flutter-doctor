@@ -134,6 +134,40 @@ object ApiConfig {
             path: String,
         ) = "clinics/$clinicId/finance/$path"
 
+        // Finances (BE-W6..W9, BE-R3..R5). `ref` is a payment reference, `PAY-12`.
+        fun financeApprovals(clinicId: Long) = "clinics/$clinicId/finance/approvals"
+
+        fun financeApprovalsCount(clinicId: Long) = "clinics/$clinicId/finance/approvals/count"
+
+        fun financeConfirmPayment(
+            clinicId: Long,
+            appointmentId: Long,
+        ) = "clinics/$clinicId/finance/appointments/$appointmentId/confirm-payment"
+
+        fun financeNotCollected(
+            clinicId: Long,
+            appointmentId: Long,
+        ) = "clinics/$clinicId/finance/appointments/$appointmentId/not-collected"
+
+        fun financePaymentHistory(clinicId: Long) = "clinics/$clinicId/finance/payment-history"
+
+        fun financePayment(
+            clinicId: Long,
+            ref: String,
+        ) = "clinics/$clinicId/finance/payment-history/$ref"
+
+        fun financeReceipt(
+            clinicId: Long,
+            ref: String,
+        ) = "clinics/$clinicId/finance/payment-history/$ref/receipt"
+
+        fun financeRefunds(
+            clinicId: Long,
+            ref: String,
+        ) = "clinics/$clinicId/finance/payment-history/$ref/refunds"
+
+        fun financeInsights(clinicId: Long) = "clinics/$clinicId/finance/insights"
+
         fun clinicOverviewStats(clinicId: Long) = "clinics/$clinicId/overview-stats"
 
         fun clinicMembers(clinicId: Long) = "clinics/$clinicId/members"

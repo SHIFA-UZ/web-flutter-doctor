@@ -44,8 +44,11 @@ import kotlinx.datetime.plus
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.jetbrains.compose.resources.StringResource
+import shifa.doctor.data.api.IdempotencyKeys
+import shifa.doctor.data.api.refusedForSure
 import shifa.doctor.data.api.requestId
 import shifa.doctor.data.api.toFailureReason
+import shifa.doctor.data.api.toMoneyWriteMessage
 import shifa.doctor.data.api.toUserMessage
 import shifa.doctor.data.clinics.ClinicsRepository
 import shifa.doctor.data.clinics.clinicsRepository
@@ -315,6 +318,7 @@ class PlanWizardViewModel(
         )
     val state: StateFlow<PlanWizardUiState> = _state.asStateFlow()
     private var search: Job? = null
+    private val paymentKey = IdempotencyKeys()
 
     init {
         loadDoctors()
@@ -544,7 +548,14 @@ class PlanWizardViewModel(
                 val r = call()
                 r.exceptionOrNull()?.let { e ->
                     tracker.track(ClinicEvents.PlanSaveFailed(step.trackName(), e.toFailureReason()))
-                    _state.update { it.copy(busy = false, planId = planId, done = done, error = banner(e, failed)) }
+                    // A payment whose answer was lost may be saved: never "failed" (Retry re-sends it with its key).
+                    val error =
+                        if (step == SaveStep.Payment) {
+                            CodeBanner(e.toMoneyWriteMessage(failed), requestId = e.requestId)
+                        } else {
+                            banner(e, failed)
+                        }
+                    _state.update { it.copy(busy = false, planId = planId, done = done, error = error) }
                     return false
                 }
                 done = done + step
@@ -576,10 +587,20 @@ class PlanWizardViewModel(
             val initial = s.initialMinor ?: 0L
             if (initial > 0 &&
                 !run(SaveStep.Payment, Res.string.treatmentPlanWizardInitialPaymentFailed) {
+                    // One key until the payment is saved or refused for sure. The amount and the method can't change
+                    // meanwhile: the wizard takes no edits once the plan exists, so Retry sends the same body.
                     finance.recordPayment(
                         clinicId,
-                        RecordPayment(id, initial, currency, s.method.wire, memo = initialMemo),
-                    )
+                        RecordPayment(
+                            id,
+                            initial,
+                            currency,
+                            s.method.wire,
+                            memo = initialMemo,
+                            allowOverpayment = false,
+                        ),
+                        paymentKey.current(),
+                    ).onSuccess { paymentKey.done() }.onFailure { if (it.refusedForSure) paymentKey.done() }
                 }
             ) {
                 return@launch

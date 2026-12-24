@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,6 +104,7 @@ import shifa.doctor.ui.widgets.ShifaListSkeleton
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPrimaryButton
 import shifa.doctor.ui.widgets.ShifaProgressBar
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaSubHeader
 import shifa.doctor.ui.widgets.ShifaTray
@@ -188,7 +188,7 @@ internal fun TaskDetailContent(
         else -> {
             val patientZone = task.patientTimeZone?.let { runCatching { TimeZone.of(it) }.getOrNull() }
             val zone = patientZone ?: fallback
-            PullToRefreshBox(state.refreshing, actions.reload, Modifier.weight(1f)) {
+            ShifaPullToRefreshBox(state.refreshing, actions.reload, Modifier.weight(1f)) {
                 LazyColumn(
                     // A tablet keeps the board's form width, centred.
                     Modifier.fillMaxSize().wrapContentWidth().widthIn(max = ShifaDimens.Layout.FormWide),

@@ -493,5 +493,110 @@
     "uz": {
       "other": "{count} ta biriktirilgan hujjat"
     }
+  },
+  "financesDoctorToApprove": {
+    "en": {
+      "one": "{doctor}: {count} payment to approve",
+      "other": "{doctor}: {count} payments to approve"
+    },
+    "ru": {
+      "few": "{doctor}: {count} оплаты на подтверждение",
+      "many": "{doctor}: {count} оплат на подтверждение",
+      "one": "{doctor}: {count} оплата на подтверждение",
+      "other": "{doctor}: {count} оплаты на подтверждение"
+    },
+    "uz": {
+      "other": "{doctor}: {count} ta to'lov tasdiqlanishi kerak"
+    }
+  },
+  "financesHistoryRange": {
+    "en": {
+      "one": "{from}–{to} of {count} payment · {sum} collected",
+      "other": "{from}–{to} of {count} payments · {sum} collected"
+    },
+    "ru": {
+      "few": "{from}–{to} из {count} оплат · получено {sum}",
+      "many": "{from}–{to} из {count} оплат · получено {sum}",
+      "one": "{from}–{to} из {count} оплаты · получено {sum}",
+      "other": "{from}–{to} из {count} оплат · получено {sum}"
+    },
+    "uz": {
+      "other": "{from}–{to}, jami {count} ta to'lov · {sum} yig'ilgan"
+    }
+  },
+  "financesPaymentsCount": {
+    "en": {
+      "one": "{count} payment",
+      "other": "{count} payments"
+    },
+    "ru": {
+      "few": "{count} оплаты",
+      "many": "{count} оплат",
+      "one": "{count} оплата",
+      "other": "{count} оплаты"
+    },
+    "uz": {
+      "other": "{count} ta to'lov"
+    }
+  },
+  "financesRefundsCount": {
+    "en": {
+      "one": "{count} refund",
+      "other": "{count} refunds"
+    },
+    "ru": {
+      "few": "{count} возврата",
+      "many": "{count} возвратов",
+      "one": "{count} возврат",
+      "other": "{count} возврата"
+    },
+    "uz": {
+      "other": "{count} ta qaytarish"
+    }
+  },
+  "financesShareOfCollected": {
+    "en": {
+      "one": "{percent}% of collected · {count} payment",
+      "other": "{percent}% of collected · {count} payments"
+    },
+    "ru": {
+      "few": "{percent}% от полученного · {count} оплаты",
+      "many": "{percent}% от полученного · {count} оплат",
+      "one": "{percent}% от полученного · {count} оплата",
+      "other": "{percent}% от полученного · {count} оплаты"
+    },
+    "uz": {
+      "other": "Yig'ilganning {percent}% · {count} ta to'lov"
+    }
+  },
+  "financesToApproveFoot": {
+    "en": {
+      "one": "{count} clinic payment up to today",
+      "other": "{count} clinic payments up to today"
+    },
+    "ru": {
+      "few": "{count} оплаты в клинике по сегодняшний день",
+      "many": "{count} оплат в клинике по сегодняшний день",
+      "one": "{count} оплата в клинике по сегодняшний день",
+      "other": "{count} оплаты в клинике по сегодняшний день"
+    },
+    "uz": {
+      "other": "Bugungacha klinikadagi {count} ta to'lov"
+    }
+  },
+  "financesBucketSummary": {
+    "en": {
+      "one": "{total} from {count} payment",
+      "other": "{total} from {count} payments"
+    },
+    "ru": {
+      "few": "{total} за {count} оплаты",
+      "many": "{total} за {count} оплат",
+      "one": "{total} за {count} оплату",
+      "other": "{total} за {count} оплаты"
+    },
+    "uz": {
+      "other": "{count} ta to'lovdan {total}"
+    }
   }
 }

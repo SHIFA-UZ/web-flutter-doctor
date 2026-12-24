@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -135,6 +134,7 @@ import shifa.doctor.ui.widgets.ShifaInputField
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaLoadError
 import shifa.doctor.ui.widgets.ShifaPrimaryButton
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSecondaryButton
 import shifa.doctor.ui.widgets.ShifaSkeleton
 import shifa.doctor.ui.widgets.ShifaSubHeader
@@ -414,7 +414,7 @@ fun PartnershipsContent(
     actions: PartnershipsActions,
 ) = Column(Modifier.fillMaxSize().background(ShifaColors.Bg.Canvas)) {
     ShifaSubHeader(tr(Res.string.carePartnerships), Modifier.statusBarsPadding(), onBack = actions.back)
-    PullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
+    ShifaPullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(ShifaSpacing.Inset.Md),
             verticalArrangement = Arrangement.spacedBy(ShifaSize.S10),

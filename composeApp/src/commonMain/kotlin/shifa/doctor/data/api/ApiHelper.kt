@@ -76,6 +76,7 @@ internal suspend fun failure(response: HttpResponse): ApiException {
     logFailure(response, error, null)
     return ApiException.of(status, error?.code, error?.requestId).also {
         it.details = error?.details.orEmpty()
+        it.paymentRef = error?.paymentRef
         trackApiError(response, it)
     }
 }
@@ -225,4 +226,6 @@ private val ENDPOINT_WORDS =
         "timeline", "token", "top-diagnoses", "transcribe", "transcription-feedback", "treatment-plans", "unread",
         "unread-count", "upload-attachment", "upload-recording", "valid-range", "validity-periods", "verify-email-otp",
         "verify-key", "verify-login-sms-otp", "video", "visit-facts", "visits", "xray",
+        // Finances (DOC-2); a payment reference (PAY-12) labels as {id}.
+        "approvals", "confirm-payment", "insights", "not-collected", "payment-history", "receipt", "refunds",
     )

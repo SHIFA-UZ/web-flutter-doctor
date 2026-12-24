@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,6 +97,7 @@ import shifa.doctor.ui.widgets.LocalWideLayout
 import shifa.doctor.ui.widgets.ShifaAvatar
 import shifa.doctor.ui.widgets.ShifaLink
 import shifa.doctor.ui.widgets.ShifaPageToolbar
+import shifa.doctor.ui.widgets.ShifaPullToRefreshBox
 import shifa.doctor.ui.widgets.ShifaSkeleton
 import shifa.doctor.ui.widgets.ShifaToolbarAction
 import shifa.doctor.ui.widgets.rememberRootListState
@@ -337,7 +337,7 @@ internal fun HomeContent(
             add { QuickActions(!state.findingSlot && shell.profileLoaded && !clock.zoneMissing, actions) }
             if (schedule != null && !zoneMissing) add { Timeline(schedule, now, clock, actions) }
         }
-    PullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
+    ShifaPullToRefreshBox(state.refreshing, actions.refresh, Modifier.weight(1f)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // DaHome web: the main column (basis 520) and the side column (360) side by side when both fit.
             if (wide && maxWidth >= ShifaDimens.Basis.B520 + ShifaDimens.Layout.DialogSm + ShifaSpacing.Inset.Lg * 3) {

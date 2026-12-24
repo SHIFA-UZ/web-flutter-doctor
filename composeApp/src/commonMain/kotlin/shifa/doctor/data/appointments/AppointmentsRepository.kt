@@ -16,6 +16,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import shifa.doctor.data.api.ApiConfig
 import shifa.doctor.data.api.apiCall
+import shifa.doctor.data.api.apiJson
 import shifa.doctor.data.api.endpointMissing
 import shifa.doctor.data.api.httpClient
 import shifa.doctor.data.model.ApiException
@@ -45,7 +46,19 @@ data class BookRequest(
     val location: String?,
     val locationId: Long? = null,
     val resourceDoctorId: Long? = null,
+    // D7: a doctor service or a clinic catalogue item, never both; null fields are left out of the JSON (as before).
+    val serviceId: Long? = null,
+    val catalogItemId: Long? = null,
 )
+
+/** What the booking answer says about the service (section 4.9). An older backend sends neither field. */
+@Serializable
+data class BookedService(
+    val serviceId: Long? = null,
+    val serviceTitle: String? = null,
+) {
+    val stored: Boolean get() = serviceId != null || !serviceTitle.isNullOrBlank()
+}
 
 /**
  * Appointment actions from the calendar (CAL-6, 03 §6): cancel, move or resize, and the payment reminder. Every call's
@@ -55,12 +68,20 @@ class AppointmentsRepository(
     private val client: () -> HttpClient = { httpClient },
 ) {
     /** Books a range of free slots for a patient (CAL-7); 409 / 400 mean the range is no longer free. */
-    suspend fun book(request: BookRequest): Result<Unit> =
-        apiCall<Unit> {
-            client().post(ApiConfig.Endpoints.SCHEDULE_BOOK) {
-                contentType(ContentType.Application.Json)
-                setBody(request)
-            }
+    suspend fun book(request: BookRequest): Result<Unit> = apiCall<Unit> { post(request) }
+
+    /**
+     * Books like [book] and says whether the server stored the service that was sent. An empty or unreadable answer is
+     * "not stored", never a failed booking: the visit exists.
+     */
+    suspend fun bookWithService(request: BookRequest): Result<Boolean> =
+        apiCall<String> { post(request) }
+            .map { text -> runCatching { apiJson.decodeFromString<BookedService>(text) }.getOrNull()?.stored ?: false }
+
+    private suspend fun post(request: BookRequest) =
+        client().post(ApiConfig.Endpoints.SCHEDULE_BOOK) {
+            contentType(ContentType.Application.Json)
+            setBody(request)
         }
 
     /**

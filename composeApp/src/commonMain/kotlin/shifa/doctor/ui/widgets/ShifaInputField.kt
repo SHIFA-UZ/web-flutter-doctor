@@ -27,8 +27,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import org.jetbrains.compose.resources.painterResource
@@ -72,6 +83,7 @@ fun ShifaInputField(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
+    val focusManager = LocalFocusManager.current
     val border =
         when {
             !enabled -> ShifaColors.Border.Disabled
@@ -83,7 +95,26 @@ fun ShifaInputField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = fieldModifier.fillMaxWidth().then(if (fillHeight) Modifier.weight(1f) else Modifier),
+            modifier =
+                fieldModifier
+                    .fillMaxWidth()
+                    .then(if (fillHeight) Modifier.weight(1f) else Modifier)
+                    // A multi-line field would type a tab character: Tab (Shift+Tab) moves on (back), as on a form on
+                    // the web, so the keyboard can leave the field. A single-line field already passes Tab on.
+                    .then(
+                        if (!multiline) {
+                            Modifier
+                        } else {
+                            Modifier.onPreviewKeyEvent { e ->
+                                if (e.key != Key.Tab || e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) {
+                                    return@onPreviewKeyEvent false
+                                }
+                                val next = if (e.isShiftPressed) FocusDirection.Previous else FocusDirection.Next
+                                if (e.type == KeyEventType.KeyDown) focusManager.moveFocus(next)
+                                true // nothing types it, key down or up
+                            }
+                        },
+                    ),
             enabled = enabled,
             singleLine = !multiline,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = ShifaColors.Text.Primary),
@@ -109,7 +140,8 @@ fun ShifaInputField(
                         Modifier.weight(1f).then(if (multiline) Modifier else Modifier.height(ShifaSize.S30)),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        val floating = enabled && (focused || isError || value.isNotEmpty())
+                        // A disabled field with a value keeps its label: the value alone doesn't say what it is.
+                        val floating = focused || isError || value.isNotEmpty()
                         if (floating) Text(label, style = ShifaTextStyles.caption(), color = ShifaColors.Text.Tertiary)
                         Box(if (multiline) Modifier else Modifier.lineBox(MaterialTheme.typography.bodyLarge)) {
                             if (!floating && value.isEmpty()) {

@@ -65,7 +65,7 @@ Legend: `{id}` = path parameter. `multipart` = `multipart/form-data`. `SSE` = se
 |---|---|---|
 | GET | `/api/doctors/me` | `{profile, contact, billing, settings, subscription?}` — the central profile call |
 | GET | `/api/me/profile` | clinic-staff profile (`MeProfile`) |
-| GET | `/api/me/clinics` | memberships → clinic workspace (doc 09) |
+| GET | `/api/me/clinics` | memberships → clinic workspace (doc 09); rows gain `canAccessFinances`, `canConfirmPayments` (finances, §2.14) |
 | GET | `/api/practice/me` | **unused** (dead provider) |
 | PATCH | `/api/doctors/me/profile` | partial: profession, timeZone, biography, telegram, instagram, services, certificates, 8 location keys, (dob, gender, address, clinic from registration) |
 | PATCH | `/api/doctors/me/contact` | `{phone,email}` |
@@ -103,8 +103,8 @@ Legend: `{id}` = path parameter. `multipart` = `multipart/form-data`. `SSE` = se
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/calendar?day=YYYY-MM-DD[&doctorId=]` | entries `FREE_SLOT` \| `APPOINTMENT` \| `BLOCKED`; appointment rows carry `isVideo` (BE-09, backend 2026-11-07) |
-| POST | `/api/schedule/book` | `{startAt,slotMinutes,patientId,location,reason,isVideo,locationId?,resourceDoctorId?}` |
+| GET | `/api/calendar?day=YYYY-MM-DD[&doctorId=]` | entries `FREE_SLOT` \| `APPOINTMENT` \| `BLOCKED`; appointment rows carry `isVideo` (BE-09, backend 2026-11-07) and the payment fields of §2.14.2 |
+| POST | `/api/schedule/book` | `{startAt,slotMinutes,patientId,location,reason,isVideo,locationId?,resourceDoctorId?,serviceId?,catalogItemId?}` (service: §2.14.10) |
 | GET/PUT | `/api/schedule/rules[?locationId=]` | weekly rules |
 | PATCH | `/api/schedule/valid-range` | `{validUntil, validFrom?}` |
 | GET | `/api/schedule/validity-periods` | |
@@ -113,7 +113,7 @@ Legend: `{id}` = path parameter. `multipart` = `multipart/form-data`. `SSE` = se
 | POST | `/api/schedule/blocks` | `{startAt,endAt,cancelOverlappingAppointments,reason?,resourceDoctorId?}` |
 | GET | `/api/schedule/blocks/overlapping-count?startAt=&endAt=[&doctorId=]` | |
 | DELETE | `/api/schedule/blocks/{id}[?doctorId=]` | |
-| GET | `/api/appointments/{id}` | signature + linked plan fields |
+| GET | `/api/appointments/{id}` | signature + linked plan fields; `paymentRef`, `paymentChannel`, `serviceTitle` (§2.14.2) |
 | DELETE | `/api/appointments/{id}` | cancel (no reason) |
 | POST | `/api/appointments/{id}/cancel` | `{reasonCode: DOCTOR_UNAVAILABLE\|PATIENT_REQUEST\|RESCHEDULED\|OTHER, note? ≤500}` → 200, same rules as DELETE; the patient's notification carries the reason (BE-10) |
 | POST | `/api/appointments/{id}/start` | no body → the doctor's `AppointmentDto`; a REQUESTED or CONFIRMED in-person visit becomes IN_PROGRESS (`AppointmentVisitLifecycleService.start`), IN_PROGRESS stays; a video visit, or one outside the backend's start window, is 409. The app calls it when the workspace opens a confirmed in-person visit inside its 30-minute start window and ignores a failure (UIT B64, C-3) |
@@ -244,13 +244,13 @@ Legend: `{id}` = path parameter. `multipart` = `multipart/form-data`. `SSE` = se
 | PATCH | `/api/clinics/{id}/members/{doctorProfileId}/revenue-share` | |
 | GET | `/api/clinics/{id}/finance/dashboard?from=&to=` | |
 | GET/POST | `/api/clinics/{id}/finance/records` | page / create |
-| GET/POST | `/api/clinics/{id}/finance/payments` | page (bare array) / record payment |
+| GET/POST | `/api/clinics/{id}/finance/payments` | page (bare array) / record payment (`Idempotency-Key`, `allowOverpayment`: §2.14.3) |
 | GET | `/api/clinics/{id}/finance/appointment-ledger?page=&size=&from=&to=` | |
 | GET | `/api/clinics/{id}/finance/doctor-earnings?from=&to=` | |
 | GET | `/api/clinics/{id}/finance/installment-items?filter=` | |
 | POST | `/api/clinics/{id}/finance/installment-plans` | |
 | PATCH | `/api/clinics/{id}/finance/installment-items/{itemId}` | |
-| POST | `/api/clinics/{id}/finance/installment-items/{itemId}/mark-paid` | |
+| POST | `/api/clinics/{id}/finance/installment-items/{itemId}/mark-paid` | `Idempotency-Key` (§2.14.3) |
 | POST | `/api/clinics/{id}/finance/installment-items/{itemId}/notify` | |
 | GET | `/api/clinics/{id}/finance/overdue` | unused |
 | GET | `/api/clinics/{id}/finance/audit` | unused |
@@ -286,6 +286,203 @@ mobile app; the doctor-scoped client must refuse them.
 | Daily.co | room URL + token from `/api/video/token` | native SDKs |
 | Stripe | hosted onboarding / checkout URLs returned by the backend | open in Custom Tab / SFSafariViewController |
 | Firebase | FCM token; Firebase Auth phone OTP (dead path) | |
+
+### 2.14 Finances (finance plan, 2026-12-22)
+
+Added with the Finances section (`docs/implemented/finances.md`). Shapes as the app reads them: `data/model/FinancesModels.kt`,
+the fields added to `CalendarModels.kt`, `AppointmentModels.kt`, `ClinicModels.kt` and `ApiError.kt`, and
+`data/finance/FinancesRepository.kt`. Checked against the backend's frozen contract (`CONTRACT.md` of the finance plan,
+outside the repo). The backend's `openapi.json` does not show the doctor appointment's new payment fields (two classes
+share one schema name there): for that object the contract and `AppointmentDetail` / `CalendarEntryDto` are the
+sources. State on the backend: `docs/backend-improvements.md` BE-45.
+
+Rules for every route below: money is a `Long` in minor units plus a 3-letter `currency`; the app reads every
+currency as nullable with no default (a missing one prints "—" and blocks confirm and refund) and every count as a
+`Long`. A sum that could span currencies is a **list**, one entry per currency, never added. Payment references are
+`PAY-<n>`, shown `#PAY-<n>`. Channel `APP` / `CLINIC`; desk method `CASH` / `CARD_EXTERNAL` / `TRANSFER`; line status
+`PAID` / `PARTIALLY_REFUNDED` / `REFUNDED` (reserved `REFUND_PENDING`). A new route the backend lacks answers 404 or
+405 (`endpointMissing`): the tab shows "not available yet", the count reads 0.
+
+#### 2.14.1 Routes
+
+| Method | Path | Roles | App |
+|---|---|---|---|
+| GET | `/api/clinics/{c}/finance/approvals?filter=&q=&doctorId=&service=&page=&size=` | OWNER, CLINIC_ADMIN | `approvals` |
+| GET | `/api/clinics/{c}/finance/approvals/count` | OWNER, CLINIC_ADMIN | `approvalsCount` (badge) |
+| POST | `/api/clinics/{c}/finance/appointments/{appointmentId}/confirm-payment` | + RECEPTIONIST | `confirmPayment`, `Idempotency-Key` required |
+| POST | `/api/clinics/{c}/finance/appointments/{appointmentId}/not-collected` | + RECEPTIONIST | `notCollected`, no key |
+| GET | `/api/clinics/{c}/finance/payment-history?page=&size=&q=&channel=&status=&doctorId=&period=&sort=&dir=` | OWNER, CLINIC_ADMIN | `history` |
+| GET | `/api/clinics/{c}/finance/payment-history/{ref}` | OWNER, CLINIC_ADMIN | `payment` |
+| POST / GET | `/api/clinics/{c}/finance/payment-history/{ref}/receipt` | + RECEPTIONIST | `attachReceipt` (multipart, part `file`) / `receipt` (bytes) |
+| POST | `/api/clinics/{c}/finance/payment-history/{ref}/refunds` | OWNER, CLINIC_ADMIN | `refund`, `Idempotency-Key` required |
+| GET | `/api/clinics/{c}/finance/insights?period=&doctorId=&channel=&currency=` | OWNER, CLINIC_ADMIN | `insights` |
+
+Any other member gets 403 (`code: "FORBIDDEN"`, an extra `reason` the app does not read): the page shows no access and
+reads `me/clinics` again. Doctor filter options of History and Insights come from `GET /api/clinics/{c}/members`
+(members with a `doctorProfileId`); the `doctorId` sent is that profile id.
+
+#### 2.14.2 Fields on existing answers
+
+- `GET /api/me/clinics` rows: `canAccessFinances` (OWNER or CLINIC_ADMIN: the Finances tab), `canConfirmPayments`
+  (also RECEPTIONIST: the panel's "Add receipt"). Absent = false.
+- `GET /api/calendar` appointment rows (`CalendarEntryDto`): `paymentChannel`, `paymentRef`, `serviceTitle`,
+  `paymentAmountMinor`, `paymentCurrency` (the booked price), `clinicId` (the clinic that holds the visit's payment;
+  null when the payment belongs to no clinic), `canConfirmPayment` (the server's decision: clinic, role, state, visit
+  day reached), `paymentNotCollected`, `refundRequired` (Boolean, default false: the clinic owes the patient a refund;
+  the row and the appointment panel show "Refund owed"). The backend also sends `paymentNumber`, `paidAt`,
+  `serviceId`, `paymentType`; the app does not read them.
+- `GET /api/appointments/{id}` (`AppointmentDetail`): the same server fields; the app reads `paymentRef`,
+  `paymentChannel`, `serviceTitle` (the visit's booked-service note) and `paymentAmountMinor`, `paymentCurrency`,
+  `clinicId`, `canConfirmPayment`, `paymentNotCollected`, `refundRequired` (all optional, false or null when absent):
+  the visit screen's "Approve payment", and the appointment panel's payment facts when it opens on a row that no
+  cached calendar day holds (a plan's visit).
+- `paymentStatus` gains no value: a desk confirmation is `PAID` + `paymentChannel = CLINIC`.
+
+#### 2.14.3 Old desk payment routes
+
+`POST /api/clinics/{c}/finance/payments` and `…/installment-items/{itemId}/mark-paid`: the app sends
+`Idempotency-Key` (one key per action, kept until the outcome is known). The payment body gains
+`allowOverpayment: Boolean?`: the app sends `false`, and `true` only after "Record anyway". 409
+`PAYMENT_EXCEEDS_OUTSTANDING` (extras `outstandingMinor`, `currency`, not read) asks that question. 400
+`PAYMENT_CURRENCY_MISMATCH` gets the general failure text. A request without the field is accepted as before.
+`GET …/finance/payments` rows gain `paymentNumber`, `paymentRef`, `kind`, `reference`, `recordedByUserId`,
+`recordedByName`; the app does not read them (the old tab stays as it is, D11).
+
+#### 2.14.4 Approvals
+
+`filter`: `ALL` (default), `TODAY`, `UPCOMING`, `OVERDUE`. `size` 50 from the app. Answer:
+
+```
+{ "content": [ApprovalRow], "totalElements": 7, "last": true, "page": 0, "size": 50,
+  "counts": {"all", "today", "upcoming", "overdue"}, "count": 7, "totals": [CurrencyTotal],
+  "groups": [ {"bucket": "OVERDUE"|"TODAY"|"TOMORROW"|"LATER", "clinicDay": "2026-12-22"|null, "count", "totals"} ],
+  "doctors": [ {"id", "name", "count"} ], "services": ["Cleaning"],
+  "confirmedToday": [ConfirmedRow], "confirmedTodayCount": 2, "confirmedTodayTotals": [CurrencyTotal],
+  "today": "2026-12-22", "timeZone": "Asia/Tashkent", "truncated": false }
+```
+
+- `CurrencyTotal` = `{currency, count, amountMinor}`.
+- `ApprovalRow`: `appointmentId`, `startAt`, `endAt`, `clinicDay`, `bucket`, `canConfirm`, `hint` (`VISIT_PASSED`,
+  `VISIT_ENDED`, null), `appointmentStatus`, `patientId`, `patientName`, `doctorId`, `doctorName`, `serviceId`,
+  `serviceTitle`, `priceMinor` (the booked price), `currency`. No `patientDisplayId`.
+- `ConfirmedRow`: `paymentRef`, `paymentNumber`, `appointmentId`, `patientId`, `patientName`, `doctorName`,
+  `serviceTitle`, `amountMinor`, `currency`, `method`, `paidAt`, `confirmedByName`, `hasReceipt`.
+- Each key is read on its own: a missing or bad key takes its default, a bad row is dropped. `page`, `size` and
+  `today` are not read.
+- Count: `{"count": 4, "totals": [CurrencyTotal], "truncated": false}`: visits of every doctor whose clinic day is
+  today or earlier (future visits are not counted, so it can be lower than the list's `counts.all`). The app reads
+  `count` only, for the badge and the tab.
+
+#### 2.14.5 Confirm payment
+
+JSON body (never multipart): `amountMinor` (required, at least 1), `method` (required), `currency?`, `note?` (500;
+required when the amount differs from the visit's **booked** price), `reference?` (64), `serviceKey?` (a
+`GET /api/treatment-plans/plan-services` row's `key`, sent unchanged; null keeps the booked service). Answer 200: the
+app reads `paymentRef` and `paidAt` (the backend sends more: `paymentId`, `paymentNumber`, `amountMinor`, `method`,
+`confirmedByName`, `paymentChannel`, `appointmentPaymentStatus`, …).
+
+| Answer | App |
+|---|---|
+| 400 `PAYMENT_NOTE_REQUIRED` | the note field's error |
+| 400 other codes, 404 | general failure text with the request id |
+| 403 | no access |
+| 409 `PAYMENT_ALREADY_CONFIRMED` (extras `paymentChannel`, `paymentRef` only when this clinic holds it) | **not a success**: close, drop the cached days, read Finances again, "already marked as paid" with the reference when it came; no receipt upload, no `finances_payment_confirmed` (the failure event goes with `conflict`) |
+| 409 `PAYMENT_TOO_EARLY`, `PAYMENT_NOT_CONFIRMABLE` | their texts; the opener reads again |
+| 409 `IDEMPOTENCY_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`, no answer, 5xx | unknown outcome: locked fields, Retry with the same key, Close |
+| 429 | the key is kept; after a lost answer the lock stays |
+
+#### 2.14.6 Not collected
+
+`{"reason": "…"}` (required, 300 at most). No key: a repeat returns the first mark. The answer is not read. 403: no
+access. A 409 keeps the sheet open with its text: `PAYMENT_ALREADY_CONFIRMED` ("This visit is already marked as
+paid.", and the cached days are dropped and Finances reads again), `PAYMENT_TOO_EARLY`, `PAYMENT_NOT_CONFIRMABLE` (it
+can carry `reason: "MARKED_BY_ANOTHER_CLINIC"`, same text). Offline: `offlineActionUnavailable`; anything else the
+general save failure.
+
+#### 2.14.7 Receipt
+
+`POST`: one part `file`, PDF, JPG or PNG, 10 MB at most (checked by the app first). Answer not read; the detail is read
+again. A 403 is no access (payment detail) or hides "Add receipt" (panel); offline says `offlineActionUnavailable`;
+any other refusal (400 `RECEIPT_FILE_INVALID`, 404, 413) shows `financesReceiptFailed`. The upload after a confirm
+never undoes the payment: the opener shows its own warning. `GET`: the newest file's bytes
+with its `Content-Type`; 404 when there is none. Never a storage link.
+
+#### 2.14.8 History and payment detail
+
+Query: `size` 12 when wide, 8 on a phone; `period` `all` (default), `mtd`, `30d`, `3m`, `6m` (the dropdown lists
+`mtd`, `30d`, `3m`, `6m`, then `all`, the Insights order plus "All time"); `sort` `paidAt`,
+`ref`, `patient`, `appointment`, `service`, `amount`, `channel`, `status`; `dir` `asc` / `desc`; `channel` and
+`status` only when chosen. Answer:
+
+```
+{ "content": [HistoryPayment], "number": 0, "size": 12, "totalElements": 37, "totalPages": 4,
+  "totals": [ {"currency", "paymentCount", "grossMinor", "refundedMinor", "collectedMinor"} ],
+  "timeZone": "Asia/Tashkent", "from": null, "to": null }
+```
+
+- `HistoryPayment` (not `PaymentRow`, a name taken in `data/finance`): `ref`, `number`, `channel`, `status`,
+  `amountMinor`, `refundedMinor`, `collectedMinor`, `currency`, `paidAt`, `providerCode`, `providerName` (APP),
+  `clinicMethod` (CLINIC), `patientId`, `patientName`, `appointmentId`, `appointmentStartAt`, `serviceTitle`,
+  `doctorId`, `doctorName` (all nullable: a deleted appointment prints "—"), `hasReceipt`, `refundDue` (optional,
+  default false: the visit has `refundRequired`, this line still holds money and is not FAILED; "Refund owed" shows under
+  the status in the wide table, beside the channel on a phone card (two badges beside the status would push the
+  reference off a 320 wide phone) and beside the status in the detail).
+- `totals` is its own shape (`PaymentTotals`), not a `CurrencyTotal`. No `last` and no `page` key here.
+- Detail (`PaymentDetail`) = every row field plus `confirmedByName`, `note`, `reference`, `receipt`
+  (`{fileName, contentType, sizeBytes, uploadedAt}`, null for an app payment), `canAttachReceipt`, `refundableMinor`,
+  `refundRoutes` (`["CLINIC"]` while something is left), `refunds` (`RefundRow`: `id`, `amountMinor`, `currency`,
+  `route`, `status`, `reasonCode`, `byName`, `createdAt`). Not read: `confirmedByUserId`, `events`, a refund's
+  `byUserId` and `note`. There is no `canRefund`: the app's rule is a route listed, `refundableMinor > 0` and a known
+  currency. 404 `NOT_FOUND`: "This payment wasn't found."
+
+#### 2.14.9 Refund
+
+Body: `amountMinor` (above 0, at most `refundableMinor`), `route` (always `CLINIC`; `CARD` is refused in this
+version), `reasonCode?` (`VISIT_CANCELLED`, `SERVICE_NOT_PROVIDED`, `OVERCHARGE`, `PATIENT_COMPLAINT`, `OTHER`). No
+`currency`, no `note`. Answer 201 `{refundId, paymentRef, refundableMinor}`, not read: the detail is read again.
+
+| Answer | App |
+|---|---|
+| 403 | no access |
+| 404 | general failure text; Back reads the detail |
+| 409 `CONFLICT` (`REFUND_EXCEEDS_REMAINING`, `REFUND_ROUTE_NOT_AVAILABLE`) | the payment is read again inside the step and the amount comes down ("You can refund up to {amount}"); the extras are not parsed |
+| 409 `IDEMPOTENCY_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`, no answer, 5xx | unknown outcome: Retry with the same key, never a new key for the same refund |
+
+#### 2.14.10 Booking with a service
+
+`POST /api/schedule/book` gains `serviceId?` (a doctor service) or `catalogItemId?` (a clinic catalogue item);
+never both, never with `isVideo = true`. The server snapshots the price: above 0 the visit is `PAY_IN_CLINIC` and
+reaches Approvals; else `NOT_REQUIRED`. The answer gains `serviceId`, `serviceTitle`, `paymentStatus`,
+`paymentAmountMinor`, `paymentCurrency`; the app reads `serviceId` and `serviceTitle` (`BookedService`): neither
+present means an older backend ignored the service. Refusals are 400 with the booking failure text.
+
+#### 2.14.11 Insights
+
+`period` `mtd`, `30d`, `3m` (the app's default), `6m` (listed in this order, as in History); `channel` only when chosen; `currency` only after the user picked
+one of `otherCurrencies`. One currency per answer:
+
+```
+{ "period": {"code", "from", "to", "previousFrom", "previousTo", "timeZone", "bucket": "WEEK"|"MONTH"},
+  "currency": "UZS", "otherCurrencies": ["USD"],
+  "collected": {"paymentCount", "grossMinor", "refundedMinor", "refundCount", "collectedMinor",
+                "previousCollectedMinor", "deltaPercent"},
+  "app": {… "sharePercent"}, "clinic": {… "sharePercent"},
+  "toApprove": {"count", "totals": [CurrencyTotal]},
+  "trend": [ {"from", "to", "paymentCount", "appCollectedMinor", "clinicCollectedMinor", "collectedMinor", "refundedMinor"} ],
+  "byService": {"items": [{"serviceTitle", "paymentCount", "appCollectedMinor", "clinicCollectedMinor", "collectedMinor"}],
+                "otherPaymentCount", "otherCollectedMinor"},
+  "byDoctor": {"items": [{"doctorId", "doctorName", "paymentCount", "collectedMinor", "sharePercent"}],
+               "otherPaymentCount", "otherCollectedMinor"},
+  "heatmap": [ {"weekday": 1, "hour": 9, "paidVisits": 7} ], "busiestWeekday": 1, "busiestHour": 9 }
+```
+
+- Read into `Insights` (`InsightSums` for the three blocks). Not read: `period.previousFrom` / `previousTo`,
+  `collected.previousCollectedMinor`, `trend[].refundedMinor`.
+- `toApprove.count` counts every doctor; `totals` follows the doctor filter. The tile prints the entry of the answer's
+  currency with that entry's own `count`.
+- `weekday` 1 = Monday … 7 = Sunday, `hour` 0–23 in the clinic's zone. `deltaPercent` and `sharePercent` may be null.
+- `deltaPercent` is null when the previous window collected nothing or the change is beyond ±999 %: the Collected tile
+  then shows no change figure and no arrow (never "0 %", which reads as "same as before").
 
 ---
 

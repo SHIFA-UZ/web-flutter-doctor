@@ -108,3 +108,29 @@ Built 2026-11-04. Spec `01` §5.4, §6.6; flow `01/16` §2, §7.
 - **Tests:** `ShellViewModelTest` (+2: the mode with gate, tab tap and Back; resume re-reads), `ShellScreenshotTest`
   (+1: Intelligence over Calendar).
 
+## Finances tab (finance plan DOC-2)
+
+Built 2026-12-22 on `feature/finances-approvals`. The page itself: `finances.md`.
+
+- **Tab:** `ShellTab.Finances` (key `finances`, icon `ic_wallet_22`, "Finances"). Listed only when the server says so
+  (`canFinances`: a `GET /me/clinics` row with `canAccessFinances`), for doctor and staff accounts alike; null until
+  `me/clinics` answered, so nothing shows early.
+  - Doctors: behind More (after Clinic) and in the sidebar's Practice group after Clinic.
+  - Staff: a clinic admin's bar has five tabs, Finances after Clinic (golden `Shell_staffFinances`); every other staff
+    account keeps four. The staff start now always reads `me/clinics`, also to decide this.
+  - Never a start tab: Settings leaves it out (its access is per clinic and known only after the start).
+- **Badge:** the finance clinic's `GET clinics/{c}/finance/approvals/count`, read when access is known, when the
+  finance clinic changes (a switch, access gained), on every resume and after every confirm, mark, refund or receipt
+  (`FinancesRepository.changed`). A failure keeps the last count; a route the backend lacks gives 0. The count only,
+  never an amount. Screen readers hear "Finances, 4 to approve" (`financesToApproveBadge`) in the More sheet and the
+  sidebar.
+- **Address:** `/finances` opens the tab; `/finances/PAY-12` opens History on that payment (the address itself stays
+  `/finances`). A doctor with a clinic but no access reaches the page's no-access state by address; without a clinic
+  the address lands on Home. A staff account without access lands on Clinic.
+- **Links into Finances** (`FinancesFocus.pending`, from the appointment panel's "To payment" or the address) open the
+  tab at its root, over anything pushed there, and the page takes the target.
+- **Tests:** `ShellViewModelTest` (+8: listing by the server's flag, the staff bar, staff and doctor addresses, a clinic
+  switch reading that clinic's count, the badge on resume and after a change with a failure keeping it, an address
+  with a payment, a link opening the root), `ShellScreenshotTest` (+3: `Shell_moreFinances`, `Shell_sidebarFinances`,
+  `Shell_staffFinances`).
+

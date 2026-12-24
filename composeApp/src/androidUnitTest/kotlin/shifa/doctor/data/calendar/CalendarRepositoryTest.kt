@@ -189,4 +189,52 @@ class CalendarRepositoryTest {
             classToTest.month(listOf(oct30.date))
             assertThat(requests).hasSize(3) // invalidated, so the month read it again
         }
+
+    @Test
+    fun `dropping the days around an instant removes them and their neighbours and keeps the others`() =
+        runBlocking<Unit> {
+            val days = (27..31).map { DayKey(LocalDate(2026, 10, it)) } + DayKey(LocalDate(2026, 10, 30), 42)
+            days.forEach { classToTest.day(it) }
+            classToTest.dropDaysAround(Instant.parse("2026-10-29T20:00:00Z"))
+            assertThat(classToTest.state.value.days.keys)
+                .containsExactly(DayKey(LocalDate(2026, 10, 27)), DayKey(LocalDate(2026, 10, 31)))
+            classToTest.dropDaysAround(null)
+            assertThat(classToTest.state.value.days).isEmpty()
+        }
+
+    @Test
+    fun `an answer on its way for a dropped day is not cached`() =
+        runBlocking<Unit> {
+            val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val held =
+                CalendarRepository(
+                    {
+                        createHttpClient(
+                            { null },
+                            MockEngine {
+                                slow.await()
+                                respond(day, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                            },
+                        )
+                    },
+                    time,
+                    60.seconds,
+                )
+            val read = async { held.day(oct30) }
+            yield()
+            held.dropDaysAround(Instant.parse("2026-10-30T07:00:00Z"))
+            slow.complete(Unit)
+            assertThat(read.await().isSuccess).isTrue()
+            assertThat(held.state.value.days).isEmpty()
+        }
+
+    @Test
+    fun `a dropped day is read from the backend when it is asked for again`() =
+        runBlocking<Unit> {
+            classToTest.day(oct30)
+            classToTest.dropDaysAround(Instant.parse("2026-10-30T07:00:00Z"))
+            classToTest.day(oct30)
+            assertThat(requests).hasSize(2)
+            assertThat(classToTest.state.value.days.keys).containsExactly(oct30)
+        }
 }

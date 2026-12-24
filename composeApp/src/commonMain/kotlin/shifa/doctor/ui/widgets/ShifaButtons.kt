@@ -6,9 +6,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,25 +24,42 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,6 +91,7 @@ fun ShifaPrimaryButton(
     destructive: Boolean = false,
     loading: Boolean = false,
     size: ShifaButtonSize = ShifaButtonSize.Regular,
+    maxLines: Int = 1, // a narrow table cell: the label wraps instead of being cut
 ) {
     val bg =
         when {
@@ -79,21 +100,86 @@ fun ShifaPrimaryButton(
             else -> ShifaColors.Interactive.Primary
         }
     val content = if (enabled) ShifaColors.Interactive.OnPrimary else ShifaColors.Text.Disabled
+    // Keyboard focus: the ripple's focus layer is too faint on the fill, so the ring of `.sh-press:focus-visible`.
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     ButtonContent(
         text = text,
         icon = icon,
         color = content,
         loading = loading,
         size = size,
+        maxLines = maxLines,
         modifier =
             modifier
+                .focusRing(focused && keyboardInput)
                 .clip(ShifaRadius.ControlMd)
                 .background(bg)
                 .pointerHoverIcon(
                     PointerIcon.Hand,
-                ).clickable(enabled = enabled && !loading, role = Role.Button, onClick = onClick),
+                ).clickable(
+                    interaction,
+                    LocalIndication.current,
+                    enabled = enabled && !loading,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
     )
 }
+
+/**
+ * Whether the last input was a key that moves or presses (Tab, an arrow, Enter, Space) and not a pointer press, as the
+ * browser's `:focus-visible`: focus that comes back to a button after a mouse-only flow shows no ring. Fed by
+ * [trackKeyboardInput] (and a sheet's scrim, `ShifaSheetHost`).
+ */
+internal var keyboardInput by mutableStateOf(false)
+
+private val keyboardKeys =
+    setOf(
+        Key.Tab,
+        Key.DirectionUp,
+        Key.DirectionDown,
+        Key.DirectionLeft,
+        Key.DirectionRight,
+        Key.Enter,
+        Key.NumPadEnter,
+        Key.Spacebar,
+    )
+
+/**
+ * Watches a window's keys and pointer presses for [keyboardInput], passing both on untouched. On the app's root and on
+ * each window the kit opens (sheets, dialogs, the date picker): a window gets its own key and pointer events.
+ */
+fun Modifier.trackKeyboardInput(): Modifier =
+    onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown && it.key in keyboardKeys) keyboardInput = true
+        false
+    }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) keyboardInput = false
+            }
+        }
+    }
+
+/**
+ * `outline: size-2 solid border-focus; outline-offset: size-2`: drawn outside the button while [focused], so the
+ * layout never moves and an unfocused button is drawn as before.
+ */
+private fun Modifier.focusRing(focused: Boolean): Modifier =
+    if (!focused) {
+        this
+    } else {
+        drawBehind {
+            val w = ShifaSize.S2.toPx()
+            val out = ShifaSize.S2.toPx() + w / 2 // to the stroke's centre line
+            val ring = Size(size.width + 2 * out, size.height + 2 * out)
+            translate(-out, -out) {
+                val outline = ShifaRadius.ControlMd.createOutline(ring, layoutDirection, this)
+                drawOutline(outline, ShifaColors.Border.Focus, style = Stroke(w))
+            }
+        }
+    }
 
 @Composable
 fun ShifaSecondaryButton(
@@ -425,6 +511,7 @@ private fun ButtonContent(
     size: ShifaButtonSize,
     modifier: Modifier,
     tertiary: Boolean = false,
+    maxLines: Int = 1,
 ) {
     val compact = size == ShifaButtonSize.Compact
     val padding =
@@ -454,6 +541,37 @@ private fun ButtonContent(
             icon?.let { Icon(painterResource(it), contentDescription = null, tint = color) }
         }
         val style = if (compact) ShifaTextStyles.buttonCompact() else MaterialTheme.typography.labelLarge
-        Text(text, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // More lines break only between words: when a word is wider than the button ("Отметить" in a narrow cell), the
+        // label is one line cut at its end instead, at that width and below.
+        var oneLineUpTo by remember(text) { mutableStateOf<Int?>(null) }
+        Text(
+            text,
+            style = style,
+            color = color,
+            // Two lines centre under each other; one line keeps the text as it always was.
+            textAlign = if (maxLines > 1) TextAlign.Center else TextAlign.Unspecified,
+            maxLines = if (oneLineUpTo != null) 1 else maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { r ->
+                if (maxLines > 1) {
+                    val width = r.layoutInput.constraints.maxWidth
+                    val cut = oneLineUpTo
+                    if (cut != null && width > cut) {
+                        oneLineUpTo = null // wider now: try the lines again
+                    } else if (cut == null && (0 until r.lineCount - 1).any { r.breaksInWord(it, text) }) {
+                        oneLineUpTo = width
+                    }
+                }
+            },
+        )
     }
+}
+
+// Line [line] of this layout ends inside a word of [text] (the line breaker split a word too wide for the line).
+private fun TextLayoutResult.breaksInWord(
+    line: Int,
+    text: String,
+): Boolean {
+    val end = getLineEnd(line)
+    return end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()
 }

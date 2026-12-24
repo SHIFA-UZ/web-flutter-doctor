@@ -30,8 +30,11 @@ import shifa.doctor.data.tracking.RecordingTracker
 import shifa.doctor.data.tracking.events.ClinicEvents
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.clinicFinanceInstallStatusUpdated
+import shifa.doctor.generated.resources.clinicFinancePaymentFailed
 import shifa.doctor.generated.resources.clinicFinancePaymentRecorded
 import shifa.doctor.generated.resources.clinicRecordsFormSuccess
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
+import shifa.doctor.generated.resources.paymentOverOutstanding
 import shifa.doctor.stopAll
 import shifa.doctor.utils.csv
 
@@ -39,9 +42,15 @@ import shifa.doctor.utils.csv
 class ClinicFinanceViewModelTest {
     // "METHOD path?query" for reads, plus " body" for writes.
     private val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    // The Idempotency-Key of every POST, in order (kept apart so the call strings above stay exact).
+    private val keys = java.util.concurrent.CopyOnWriteArrayList<String?>()
     private var hold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     private var ledgerFails = false
     private var writesFail = false
+
+    // A sure refusal for every write: status and body.
+    private var refusal: Pair<HttpStatusCode, String>? = null
     private val client =
         createHttpClient(
             { null },
@@ -50,12 +59,14 @@ class ClinicFinanceViewModelTest {
                 val q = req.url.encodedQuery
                 val body = req.body.toByteArray().decodeToString()
                 calls += "${req.method.value} $path" + (if (q.isEmpty()) "" else "?$q") + (if (body.isEmpty()) "" else " $body")
+                if (req.method.value == "POST") keys += req.headers["Idempotency-Key"]
                 val json = headersOf(HttpHeaders.ContentType, "application/json")
 
                 fun ok(s: String) = respond(s, HttpStatusCode.OK, json)
                 when {
                     writesFail && req.method.value != "GET" ->
                         respond("""{"status":500,"code":"INTERNAL"}""", HttpStatusCode.InternalServerError, json)
+                    refusal != null && req.method.value != "GET" -> respond(refusal!!.second, refusal!!.first, json)
                     path == "/api/treatment-plans" ->
                         ok(
                             """[{"id":501,"title":"Molar restoration","patientName":"Dilnoza","owedMinor":30000000,"currency":"UZS"},{"id":502,"title":"Paid off","patientName":"Jasur","owedMinor":0,"currency":"UZS"}]""",
@@ -121,6 +132,7 @@ class ClinicFinanceViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(main)
 
     @After fun tearDown() {
+        unverifiedPlans.clear()
         created.stopAll()
         Dispatchers.resetMain()
     }
@@ -180,10 +192,11 @@ class ClinicFinanceViewModelTest {
         vm.query("malika")
         assertThat(vm.state.value.shownLedger.single().appointmentId).isEqualTo(102L)
         vm.payFull(vm.state.value.ledger!![0], PayMethod.Transfer)
+        vm.confirmFull()
         settle { vm.state.value.banner != null }
         assertThat(calls.single { it.startsWith("POST finance/payments") })
             .isEqualTo(
-                """POST finance/payments {"treatmentPlanId":501,"amountMinor":30000000,"currency":"UZS","method":"TRANSFER","linkedAppointmentId":101}""",
+                """POST finance/payments {"treatmentPlanId":501,"amountMinor":30000000,"currency":"UZS","method":"TRANSFER","linkedAppointmentId":101,"allowOverpayment":false}""",
             )
         assertThat(vm.state.value.banner!!.text).isEqualTo(Res.string.clinicFinancePaymentRecorded)
         // A custom amount needs a valid one, then sends it with the memo.
@@ -315,9 +328,11 @@ class ClinicFinanceViewModelTest {
         settle { vm.state.value.ledger != null }
         val visit = vm.state.value.ledger!![0]
         vm.payFull(visit, PayMethod.Transfer)
+        vm.confirmFull()
         settle { tracker.events.size == 1 }
         writesFail = true
         vm.payFull(visit, PayMethod.Cash)
+        vm.confirmFull()
         settle { tracker.events.size == 2 }
         writesFail = false
         vm.view(FinanceView.Installments)
@@ -356,5 +371,223 @@ class ClinicFinanceViewModelTest {
         vm.month(FinanceMonth(2026, 11))
         vm.month(null)
         assertThat(tracker.events).containsExactly(ClinicEvents.FinanceMonthChanged(isAllTime = true))
+    }
+
+    private fun ledgerOpen(): ClinicFinanceViewModel =
+        opened().also { vm ->
+            vm.view(FinanceView.Ledger)
+            settle { vm.state.value.ledger != null && !vm.state.value.loading }
+        }
+
+    private fun posts(path: String) = calls.filter { it.startsWith("POST $path") }
+
+    // The keys of the POSTs to [path] (the n-th POST in [calls] sent the n-th entry of [keys]).
+    private fun postKeys(path: String): List<String?> =
+        calls.filter { it.startsWith("POST ") }.zip(keys).filter { it.first.startsWith("POST $path") }.map { it.second }
+
+    @Test
+    fun `pay full asks first and sends nothing until confirmed`() {
+        val vm = ledgerOpen()
+        vm.payFull(vm.state.value.ledger!![0], PayMethod.Cash)
+        assertThat(vm.state.value.confirmFull!!.method).isEqualTo(PayMethod.Cash)
+        assertThat(vm.state.value.payMenu).isNull()
+        Thread.sleep(50)
+        assertThat(posts("finance/payments")).isEmpty()
+        vm.cancelFull()
+        assertThat(vm.state.value.confirmFull).isNull()
+        assertThat(vm.state.value.unverified).isNull()
+        Thread.sleep(50)
+        assertThat(posts("finance/payments")).isEmpty()
+    }
+
+    @Test
+    fun `a saved full payment closes its dialog`() {
+        val vm = ledgerOpen()
+        vm.payFull(vm.state.value.ledger!![0], PayMethod.Cash)
+        vm.confirmFull()
+        settle { vm.state.value.banner != null }
+        assertThat(vm.state.value.confirmFull).isNull()
+        assertThat(vm.state.value.banner!!.text).isEqualTo(Res.string.clinicFinancePaymentRecorded)
+        assertThat(postKeys("finance/payments").single()).matches("[A-Za-z0-9_-]{8,128}")
+    }
+
+    @Test
+    fun `after a lost answer the full payment keeps its dialog and the retry reuses the key`() {
+        val vm = ledgerOpen()
+        writesFail = true
+        vm.payFull(vm.state.value.ledger!![0], PayMethod.Cash)
+        vm.confirmFull()
+        settle { vm.state.value.confirmFull?.unsure == true }
+        assertThat(vm.state.value.confirmFull!!.error!!.text).isEqualTo(Res.string.paymentOutcomeUnknown)
+        vm.confirmFull()
+        settle { posts("finance/payments").size == 2 && vm.state.value.confirmFull?.busy == false }
+        assertThat(posts("finance/payments")).hasSize(2)
+        assertThat(posts("finance/payments").distinct()).hasSize(1)
+        assertThat(postKeys("finance/payments")).hasSize(2)
+        assertThat(postKeys("finance/payments").distinct()).hasSize(1)
+        assertThat(postKeys("finance/payments").first()).matches("[A-Za-z0-9_-]{8,128}")
+    }
+
+    @Test
+    fun `after a lost answer the custom sheet is locked and closing it reloads the ledger`() {
+        val vm = ledgerOpen()
+        writesFail = true
+        vm.openCustomPay(vm.state.value.ledger!![0])
+        vm.savePay()
+        settle { vm.state.value.pay?.unsure == true }
+        assertThat(vm.state.value.pay!!.error!!.text).isEqualTo(Res.string.paymentOutcomeUnknown)
+        vm.editPay { it.copy(amount = "1", method = PayMethod.Card, memo = "x") }
+        assertThat(vm.state.value.pay!!.amount).isEqualTo("300000")
+        assertThat(vm.state.value.pay!!.method).isEqualTo(PayMethod.Cash)
+        val reads = calls.count { it.startsWith("GET finance/appointment-ledger") }
+        writesFail = false
+        vm.closePay()
+        assertThat(vm.state.value.pay).isNull()
+        settle { calls.count { it.startsWith("GET finance/appointment-ledger") } > reads && !vm.state.value.loading }
+        assertThat(calls.count { it.startsWith("GET finance/appointment-ledger") }).isGreaterThan(reads)
+        assertThat(vm.state.value.unverified).isNull()
+    }
+
+    @Test
+    fun `a refused custom payment gets a new key for the next send`() {
+        val vm = ledgerOpen()
+        refusal = HttpStatusCode.BadRequest to """{"status":400,"code":"VALIDATION_ERROR"}"""
+        vm.openCustomPay(vm.state.value.ledger!![0])
+        vm.savePay()
+        settle { vm.state.value.pay?.error != null }
+        assertThat(vm.state.value.pay!!.unsure).isFalse()
+        assertThat(vm.state.value.pay!!.error!!.text).isEqualTo(Res.string.clinicFinancePaymentFailed)
+        vm.savePay()
+        settle { posts("finance/payments").size == 2 && vm.state.value.pay?.busy == false }
+        assertThat(postKeys("finance/payments").distinct()).hasSize(2)
+    }
+
+    @Test
+    fun `an amount above the outstanding asks first and then sends allowOverpayment true`() {
+        val vm = ledgerOpen()
+        refusal = HttpStatusCode.Conflict to """{"status":409,"code":"PAYMENT_EXCEEDS_OUTSTANDING","outstandingMinor":30000000,"currency":"UZS"}"""
+        vm.openCustomPay(vm.state.value.ledger!![0])
+        vm.editPay { it.copy(amount = "500 000") }
+        vm.savePay()
+        settle { vm.state.value.pay?.over == true }
+        assertThat(vm.state.value.pay!!.error!!.text).isEqualTo(Res.string.paymentOverOutstanding)
+        assertThat(posts("finance/payments").single()).contains("\"amountMinor\":50000000,")
+        assertThat(posts("finance/payments").single()).endsWith(",\"allowOverpayment\":false}")
+        // Another amount is asked about again.
+        vm.editPay { it.copy(amount = "400 000") }
+        assertThat(vm.state.value.pay!!.over).isFalse()
+        vm.editPay { it.copy(amount = "500 000") }
+        vm.savePay()
+        settle { vm.state.value.pay?.over == true && posts("finance/payments").size == 2 }
+        assertThat(posts("finance/payments").last()).endsWith(",\"allowOverpayment\":false}")
+        // "Record anyway": the same amount, allowed, under a new key (the refusals saved nothing).
+        refusal = null
+        vm.savePay()
+        settle { vm.state.value.pay == null }
+        assertThat(posts("finance/payments").last()).endsWith(",\"allowOverpayment\":true}")
+        assertThat(postKeys("finance/payments").distinct()).hasSize(3)
+    }
+
+    @Test
+    fun `mark paid sends a key and the retry reuses it`() {
+        val vm = opened()
+        vm.view(FinanceView.Installments)
+        settle { vm.state.value.installments != null }
+        writesFail = true
+        vm.openMarkPaid(vm.state.value.installments!!.single())
+        vm.markPaid()
+        settle { vm.state.value.markPaid?.unsure == true }
+        assertThat(vm.state.value.markPaid!!.error!!.text).isEqualTo(Res.string.paymentOutcomeUnknown)
+        vm.editMarkPaid { it.copy(method = PayMethod.Card) }
+        assertThat(vm.state.value.markPaid!!.method).isEqualTo(PayMethod.Cash)
+        writesFail = false
+        vm.markPaid()
+        settle { vm.state.value.markPaid == null }
+        assertThat(posts("finance/installment-items/802/mark-paid").distinct()).hasSize(1)
+        assertThat(postKeys("finance/installment-items/802/mark-paid")).hasSize(2)
+        assertThat(postKeys("finance/installment-items/802/mark-paid").distinct()).hasSize(1)
+        assertThat(postKeys("finance/installment-items/802/mark-paid").first()).matches("[A-Za-z0-9_-]{8,128}")
+    }
+
+    @Test
+    fun `after an unknown outcome and Close, pay and mark paid do nothing until the view was read again, and a failed reload keeps them off`() {
+        val vm = ledgerOpen()
+        val row = vm.state.value.ledger!![0]
+        writesFail = true
+        vm.payFull(row, PayMethod.Cash)
+        vm.confirmFull()
+        settle { vm.state.value.confirmFull?.unsure == true }
+        writesFail = false
+        ledgerFails = true
+        vm.cancelFull()
+        settle { vm.state.value.error != null && !vm.state.value.loading }
+        assertThat(vm.state.value.unverified).isEqualTo(FinanceView.Ledger)
+        vm.payMenu(row)
+        vm.payFull(row, PayMethod.Cash)
+        vm.openCustomPay(row)
+        assertThat(vm.state.value.payMenu).isNull()
+        assertThat(vm.state.value.confirmFull).isNull()
+        assertThat(vm.state.value.pay).isNull()
+        vm.view(FinanceView.Installments)
+        settle { vm.state.value.installments != null && !vm.state.value.loading }
+        val item = vm.state.value.installments!!.single()
+        vm.installmentMenu(item)
+        vm.openMarkPaid(item)
+        assertThat(vm.state.value.installmentMenu).isNull()
+        assertThat(vm.state.value.markPaid).isNull()
+        ledgerFails = false
+        vm.view(FinanceView.Ledger)
+        settle { vm.state.value.unverified == null }
+        vm.openCustomPay(row)
+        assertThat(vm.state.value.pay).isNotNull()
+        assertThat(posts("finance/payments")).hasSize(1)
+    }
+
+    @Test
+    fun `a successful load of another view does not clear the unverified mark`() {
+        val vm = ledgerOpen()
+        writesFail = true
+        vm.openCustomPay(vm.state.value.ledger!![0])
+        vm.savePay()
+        settle { vm.state.value.pay?.unsure == true }
+        writesFail = false
+        // The ledger's own reload fails, so only the other view's load could clear the mark.
+        ledgerFails = true
+        vm.closePay()
+        settle { vm.state.value.error != null && !vm.state.value.loading }
+        vm.view(FinanceView.Installments)
+        settle { vm.state.value.installments != null && !vm.state.value.loading }
+        assertThat(vm.state.value.error).isNull()
+        assertThat(vm.state.value.unverified).isEqualTo(FinanceView.Ledger)
+    }
+
+    @Test
+    fun `a plan left unverified by its detail stays off here until the ledger was read, and the other way round`() {
+        val vm = ledgerOpen()
+        val row = vm.state.value.ledger!![0]
+        unverifiedPlans += 501L // the plan's detail closed its payment sheet after a lost answer
+        ledgerFails = true
+        vm.load()
+        settle { vm.state.value.error != null && !vm.state.value.loading }
+        vm.payMenu(row)
+        vm.payFull(row, PayMethod.Cash)
+        vm.openCustomPay(row)
+        assertThat(vm.state.value.payMenu).isNull()
+        assertThat(vm.state.value.confirmFull).isNull()
+        assertThat(vm.state.value.pay).isNull()
+        ledgerFails = false
+        vm.load()
+        settle { unverifiedPlans.isEmpty() && !vm.state.value.loading }
+        vm.openCustomPay(row)
+        assertThat(vm.state.value.pay).isNotNull()
+        // A lost answer here locks the plan for its detail too.
+        writesFail = true
+        vm.savePay()
+        settle { vm.state.value.pay?.unsure == true }
+        writesFail = false
+        ledgerFails = true
+        vm.closePay()
+        assertThat(unverifiedPlans).containsExactly(501L)
+        settle { !vm.state.value.loading }
     }
 }

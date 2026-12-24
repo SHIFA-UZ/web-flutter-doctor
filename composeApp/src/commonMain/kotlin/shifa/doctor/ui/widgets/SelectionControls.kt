@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
@@ -156,6 +157,8 @@ data class OptionItem(
     val separatorBefore: Boolean = false,
     // A second, smaller line ("Detected on this device").
     val sub: String? = null,
+    // False: shown, but not tappable (a refund route the payment does not offer); the label is tertiary.
+    val enabled: Boolean = true,
 )
 
 /**
@@ -206,7 +209,12 @@ internal fun OptionRow(
         .clip(ShifaRadius.ControlMd)
         .background(if (item.selected) ShifaColors.Bg.Selected else Color.Transparent)
         .let {
-            if (role == Role.RadioButton) {
+            if (!item.enabled) {
+                it.semantics {
+                    disabled()
+                    selected = item.selected
+                }
+            } else if (role == Role.RadioButton) {
                 it.pointerHoverIcon(
                     PointerIcon.Hand,
                 ).selectable(selected = item.selected, role = role, onClick = onClick)
@@ -235,7 +243,12 @@ internal fun OptionRow(
                 ShifaTextStyles.bodyText().copy(
                     fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
                 ),
-            color = if (item.danger) ShifaColors.Text.Error else ShifaColors.Text.Primary,
+            color =
+                when {
+                    !item.enabled -> ShifaColors.Text.Tertiary
+                    item.danger -> ShifaColors.Text.Error
+                    else -> ShifaColors.Text.Primary
+                },
         )
         item.sub?.let { Text(it, style = ShifaTextStyles.metaSmall(), color = ShifaColors.Text.Secondary) }
     }

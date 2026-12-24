@@ -751,3 +751,47 @@ Fixes from the full UI test of the release build (branch `fix/uit-web-visit-appo
   set (its part of B60). The demo's blood count on visit
   101 is the patient's upload.
 
+## DOC-1 · The visit's payment: key, no ledger guess, stale totals, "Record anyway"
+
+Built 2026-12-22 on `fix/finance-write-safety` (finance plan DOC-1). Replaces the "lost answer found in the ledger"
+rule of DENTAL-03 above.
+
+- **Key:** the payment at End carries `Idempotency-Key`; the key lives in the attempt (`PaymentAttempt`), with the
+  amount, method and `allowOverpayment`, so the next End re-sends the same bytes under the same key. The ledger read
+  before and after (the newest 50 rows compared by count) is removed: the backend's filter answers a repeated key with
+  the first answer.
+- **Lost answer:** End stops at "Recording payment…" with "We couldn't check whether this went through…"
+  (`paymentOutcomeUnknown`), never "could not record". The amount, method and plan stay locked.
+- **No invented totals:** after a recorded payment the plan is read again; when that read fails, paid and outstanding
+  stay as the server last sent them and Plan finances says "These totals couldn't be refreshed. They may not include
+  the last payment." with Retry (reads the plan again). The summary PDF then leaves "Paid" and "Outstanding" out and
+  prints the plan total and the payment of this visit.
+- **Overpayment:** the payment sends `allowOverpayment = false`. A 409 `PAYMENT_EXCEEDS_OUTSTANDING` stops End with
+  "This is more than the outstanding amount."; the next End's confirmation shows that line as a warning and its button
+  reads "Record anyway", which sends the same amount with `true` under a new key. Changing the amount, the method or
+  the plan asks again. Notes and ticks saved before the payment step stay saved (as for any failed payment).
+- **Tests:** `VisitPlanTest` (the lost answer re-sent with the same key and body, recorded once; the 500 and 504 texts;
+  the overpayment question and a changed amount; stale totals and their clearing), `VisitViewModelTest` (the End text
+  after a 5xx, the summary without paid and outstanding), `VisitSummaryPdfTest`. Screenshots `End_confirmRecordAnyway`,
+  `Visit_planTotalsStale`.
+
+## DOC-13 · The booked service is already paid
+
+Built 2026-12-22 on `feature/finances-approvals` (finance plan DOC-13; backend open point O9). Not in the design.
+
+- **Why:** a visit's booked service can already be paid (in the app, or confirmed at the clinic). Without a hint staff
+  can charge it again in "Payment this visit" of the treatment-plan panel.
+- **Data:** `AppointmentDetail` (`GET /appointments/{id}`) gained `paymentRef`, `paymentChannel` and `serviceTitle`
+  (BE-W10). The visit screen reads them there; it never has a calendar row.
+- **Note** (`ui/visit/BookedPaid.kt`, `BookedPaidNote`): above the treatment-plan panel while the visit is open, when
+  `paymentStatus` is `PAID` and a `paymentRef` came: "Booked service (Consultation): paid, #PAY-12", or "Booked
+  service: paid, #PAY-12" without a title. A neutral `InfoNote`, text only: no link to Finances (a doctor without
+  Finances access sees this screen too), and it never hides or blocks the payment field (a visit can still need a
+  real extra charge).
+- Not shown for `PAY_IN_CLINIC`, `NOT_REQUIRED` or `REFUNDED`, nor when an older backend sends no `paymentRef`.
+- **Demo:** demo visits carry no payment reference, so the note does not show in demo mode; the preview and the golden
+  cover it.
+- **Tests:** `BookedPaidTest` (3: a paid visit with a reference; pay in clinic, free and refunded give nothing; a paid
+  visit without a reference gives nothing), `BookedPaidScreenshotTest` (`Visit_bookedPaid`). The other `Visit_*`
+  goldens did not change.
+

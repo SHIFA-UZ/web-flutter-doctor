@@ -29,6 +29,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,17 +62,25 @@ import shifa.doctor.data.calendar.CalendarRepository
 import shifa.doctor.data.calendar.DayKey
 import shifa.doctor.data.calendar.calendarRepository
 import shifa.doctor.data.calendar.changed
+import shifa.doctor.data.clinics.ClinicsRepository
+import shifa.doctor.data.clinics.ClinicsState
+import shifa.doctor.data.clinics.clinicsRepository
 import shifa.doctor.data.documents.DocumentsRepository
 import shifa.doctor.data.documents.documentsRepository
+import shifa.doctor.data.finance.FinancesRepository
+import shifa.doctor.data.finance.financesRepository
 import shifa.doctor.data.model.ApiException
+import shifa.doctor.data.model.AppointmentDetail
 import shifa.doctor.data.model.CalendarEntry
 import shifa.doctor.data.model.DayOccupancy
 import shifa.doctor.data.model.PatientDocument
+import shifa.doctor.data.model.PaymentConfirmed
 import shifa.doctor.data.model.summaryOf
 import shifa.doctor.data.profile.profileRepository
 import shifa.doctor.data.tracking.Tracker
 import shifa.doctor.data.tracking.Tracking
 import shifa.doctor.data.tracking.events.CalendarEvents
+import shifa.doctor.data.tracking.events.FinancesEvents
 import shifa.doctor.data.tracking.events.TrackEvent
 import shifa.doctor.generated.resources.Res
 import shifa.doctor.generated.resources.adjustDuration
@@ -89,6 +98,7 @@ import shifa.doctor.generated.resources.cancelReasonDoctorUnavailable
 import shifa.doctor.generated.resources.cancelReasonOtherHint
 import shifa.doctor.generated.resources.cancelReasonPatientRequest
 import shifa.doctor.generated.resources.cancelReasonRescheduled
+import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.continueAppointment
 import shifa.doctor.generated.resources.couldNotLoadThisDay
 import shifa.doctor.generated.resources.currentSlot
@@ -96,6 +106,19 @@ import shifa.doctor.generated.resources.dateAndTime
 import shifa.doctor.generated.resources.durationChanged
 import shifa.doctor.generated.resources.encouragePayment
 import shifa.doctor.generated.resources.failedToLoad
+import shifa.doctor.generated.resources.financesAddReceipt
+import shifa.doctor.generated.resources.financesConfirmTitle
+import shifa.doctor.generated.resources.financesConfirmedNoRef
+import shifa.doctor.generated.resources.financesNoAccessBody
+import shifa.doctor.generated.resources.financesNotCollected
+import shifa.doctor.generated.resources.financesNotCollectedDone
+import shifa.doctor.generated.resources.financesPaymentUnverified
+import shifa.doctor.generated.resources.financesReceiptAdded
+import shifa.doctor.generated.resources.financesReceiptHint
+import shifa.doctor.generated.resources.financesReceiptNotUploadedAppointment
+import shifa.doctor.generated.resources.financesServiceLabel
+import shifa.doctor.generated.resources.financesToPayment
+import shifa.doctor.generated.resources.ic_alert_circle_16
 import shifa.doctor.generated.resources.ic_sparkles_22
 import shifa.doctor.generated.resources.ic_trash_22
 import shifa.doctor.generated.resources.keepAppointment
@@ -115,6 +138,7 @@ import shifa.doctor.generated.resources.place
 import shifa.doctor.generated.resources.placeReadOnlyHint
 import shifa.doctor.generated.resources.reason
 import shifa.doctor.generated.resources.reschedule
+import shifa.doctor.generated.resources.retry
 import shifa.doctor.generated.resources.saveFailed
 import shifa.doctor.generated.resources.startAnyway
 import shifa.doctor.generated.resources.startAppointment
@@ -128,6 +152,17 @@ import shifa.doctor.generated.resources.visitBriefingRowFailed
 import shifa.doctor.generated.resources.visitBriefingTitle
 import shifa.doctor.ui.emailcode.CodeBanner
 import shifa.doctor.ui.emailcode.codeBanner
+import shifa.doctor.ui.finances.ConfirmPaymentSheet
+import shifa.doctor.ui.finances.ConfirmTarget
+import shifa.doctor.ui.finances.FinancesFocus
+import shifa.doctor.ui.finances.FinancesTarget
+import shifa.doctor.ui.finances.NotCollectedSheet
+import shifa.doctor.ui.finances.alreadyPaidText
+import shifa.doctor.ui.finances.attachReceiptTracked
+import shifa.doctor.ui.finances.moneyText
+import shifa.doctor.ui.finances.receiptFailedBanner
+import shifa.doctor.ui.finances.receiptProblem
+import shifa.doctor.ui.finances.toReceipt
 import shifa.doctor.ui.navigation.Notice
 import shifa.doctor.ui.navigation.ShellNotice
 import shifa.doctor.ui.profile.BackStep
@@ -144,6 +179,8 @@ import shifa.doctor.ui.theme.ShifaTextStyles
 import shifa.doctor.ui.visit.BriefingSheet
 import shifa.doctor.ui.widgets.DialogTone
 import shifa.doctor.ui.widgets.ShifaAvatar
+import shifa.doctor.ui.widgets.ShifaBanner
+import shifa.doctor.ui.widgets.ShifaBannerType
 import shifa.doctor.ui.widgets.ShifaButtonSize
 import shifa.doctor.ui.widgets.ShifaChip
 import shifa.doctor.ui.widgets.ShifaChipType
@@ -160,9 +197,12 @@ import shifa.doctor.ui.widgets.ShifaSettingsItem
 import shifa.doctor.ui.widgets.ShifaSubHeader
 import shifa.doctor.ui.widgets.ShifaTertiaryButton
 import shifa.doctor.ui.widgets.ShifaTray
+import shifa.doctor.utils.DocumentKinds
+import shifa.doctor.utils.DocumentPickerResult
 import shifa.doctor.utils.PracticeClock
 import shifa.doctor.utils.displayTime
 import shifa.doctor.utils.displayTimeRange
+import shifa.doctor.utils.rememberDocumentPickerLauncher
 import shifa.doctor.utils.tr
 import shifa.doctor.utils.trPlural
 import kotlin.time.Duration.Companion.minutes
@@ -199,8 +239,53 @@ data class PanelUiState(
     val doctorId: Long? = null,
     // Open Summary found the visit's filed summary: the screen opens it in the viewer, then clears it.
     val summary: PatientDocument? = null,
+    // Finances (DOC-5): the user's clinics where the server allows Finances / confirming payments.
+    val financeClinicIds: Set<Long> = emptySet(),
+    val confirmClinicIds: Set<Long> = emptySet(),
+    val confirming: ConfirmTarget? = null,
+    val notCollecting: ConfirmTarget? = null,
+    // The confirm's receipt upload failed.
+    val receiptWarning: Boolean = false,
+    // 409 PAYMENT_ALREADY_CONFIRMED: a warning, with the other payment's reference when this clinic holds it.
+    val alreadyPaid: Boolean = false,
+    val alreadyPaidRef: String? = null,
+    // A confirm had an unknown outcome and the day was not read since: the payment actions stay hidden (also in a panel
+    // opened again on the visit, until a read succeeded).
+    val paymentUnverified: Boolean = false,
+    // "Add receipt" is uploading.
+    val receiptBusy: Boolean = false,
+    // A payment check (Retry) runs: its link is off until it answers.
+    val verifying: Boolean = false,
+    // The visit's own read (a row without the server's payment facts) failed: no payment action, this and Retry.
+    val paymentReadError: CodeBanner? = null,
 ) {
     val current: Int get() = (appointment.end - appointment.start).inWholeMinutes.toInt()
+
+    // The server decides (exec/doctor-app.md 4.2): no role, status or date rule here. The clinic is the row's.
+    val canConfirm: Boolean get() =
+        appointment.canConfirmPayment && appointment.clinicId != null && appointment.paymentCurrency != null &&
+            !paymentUnverified
+    val canMarkNotCollected: Boolean get() = canConfirm && !appointment.paymentNotCollected
+    val toPayment: Boolean get() = appointment.paymentRef != null && appointment.clinicId in financeClinicIds
+    val addReceipt: Boolean get() =
+        appointment.paymentChannel == "CLINIC" && appointment.paymentRef != null &&
+            appointment.clinicId in confirmClinicIds
+
+    /** What the confirm and not-collected sheets need; null without a currency (none is ever guessed). */
+    fun confirmTarget(ownDoctorId: Long?): ConfirmTarget? =
+        ConfirmTarget(
+            appointment.appointmentId,
+            appointment.patientName,
+            appointment.start,
+            appointment.end,
+            clock.zoneId,
+            doctorId ?: ownDoctorId,
+            null,
+            appointment.serviceTitle,
+            appointment.paymentAmountMinor,
+            appointment.paymentCurrency ?: return null,
+        )
+
     val changeable: Boolean get() = appointment.changeable(now)
 
     // Board DaVisit "det.late": a confirmed visit whose start has passed, inside the backend's no-show window.
@@ -228,10 +313,21 @@ class AppointmentPanelViewModel(
     private val doctorId: Long? = null,
     private val tracker: Tracker = Tracking,
     private val documents: DocumentsRepository = documentsRepository,
+    private val clinics: ClinicsRepository = clinicsRepository,
+    private val finances: FinancesRepository = financesRepository,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(PanelUiState(appointment, clock, doctorId = doctorId))
+    private val _state =
+        MutableStateFlow(
+            PanelUiState(
+                appointment,
+                clock,
+                doctorId = doctorId,
+                paymentUnverified = appointment.appointmentId in unverifiedPayments,
+            ).withClinics(clinics.state.value),
+        )
     private val onBehalf = doctorId != null
     val state: StateFlow<PanelUiState> = _state.asStateFlow()
+    private var verifying: Job? = null
 
     // The appointment's practice date now (a move changes it).
     private val date: LocalDate get() = _state.value.let { it.clock.local(it.appointment.start).date }
@@ -243,11 +339,55 @@ class AppointmentPanelViewModel(
     suspend fun follow() =
         coroutineScope {
             launch { calendar.state.collect(::onCache) }
+            launch { clinics.state.collect { c -> _state.update { it.withClinics(c) } } }
+            // A row no cached day holds (an opener built it, e.g. a plan's visit) lacks the server's payment facts: the
+            // visit's own answer brings them. A cached row has them already, and onCache keeps it live.
+            if (!inCache()) launch { readPayment() }
+            // Shown (again) on a visit whose payment is not verified yet, by this panel or another: lock and check now.
+            if (_state.value.appointment.appointmentId in unverifiedPayments) {
+                _state.update { it.copy(paymentUnverified = true) }
+                verifyPayment()
+            }
             while (true) {
                 delay(TICK)
                 _state.update { it.copy(now = it.clock.nowInstant()) }
             }
         }
+
+    private fun inCache(): Boolean {
+        val s = _state.value
+        return calendar.state.value.days[s.key(date)].orEmpty().any {
+            it is CalendarEntry.Appointment && it.appointmentId == s.appointment.appointmentId
+        }
+    }
+
+    // Fails closed: without the facts no payment action shows, but the failure says so, with Retry.
+    private suspend fun readPayment() {
+        val asked = _state.value.appointment
+        appointments.detail(asked.appointmentId).fold(
+            { visit -> _state.update { it.withVisitPayment(asked, visit).copy(paymentReadError = null) } },
+            { e ->
+                // A fresh calendar row that came meanwhile has the facts: no error then.
+                if (inCache()) return@fold
+                val error = CodeBanner(e.toUserMessage(Res.string.clinicFinanceLoadFailed), requestId = e.requestId)
+                _state.update { it.copy(paymentReadError = error) }
+            },
+        )
+    }
+
+    /** Retry of a failed [readPayment]; one at a time. */
+    fun retryPaymentRead() = checkOnce { readPayment() }
+
+    // One payment check at a time: Retry tapped again while one runs does nothing (its link is off).
+    private fun checkOnce(check: suspend () -> Unit) {
+        if (verifying?.isActive == true) return
+        _state.update { it.copy(verifying = true) }
+        verifying =
+            viewModelScope.launch {
+                check()
+                _state.update { it.copy(verifying = false) }
+            }
+    }
 
     private fun onCache(cache: CalendarCache) =
         _state.update { s ->
@@ -271,6 +411,8 @@ class AppointmentPanelViewModel(
                 appointment = next,
                 day = day,
                 days = cache.days,
+                // The server's row has the payment facts a failed visit read lacked.
+                paymentReadError = if (live != null) null else s.paymentReadError,
                 minutes = if (s.busy || length == s.current) s.minutes else length,
                 askCancel = s.askCancel && next.changeable(s.now),
             )
@@ -478,7 +620,154 @@ class AppointmentPanelViewModel(
         }
     }
 
+    /** "Approve payment": the confirm sheet, only when the server allows it (DOC-5). */
+    fun approvePayment() = _state.update { s -> if (s.canConfirm) s.copy(confirming = s.confirmTarget(ownId())) else s }
+
+    /** "Not collected": its sheet, only while the visit can be confirmed and isn't marked yet. */
+    fun notCollected() =
+        _state.update { s -> if (s.canMarkNotCollected) s.copy(notCollecting = s.confirmTarget(ownId())) else s }
+
+    private fun ownId(): Long? = profileRepository.me.value?.profile?.id
+
+    /** The confirm went through: the row says so at once (no button comes back if the refresh fails). */
+    fun confirmed(result: PaymentConfirmed) {
+        _state.update {
+            it.copy(
+                confirming = null,
+                appointment =
+                    it.appointment.copy(
+                        paymentStatus = "PAID",
+                        paymentChannel = "CLINIC",
+                        paymentRef = result.paymentRef.ifBlank { null },
+                        canConfirmPayment = false,
+                        paymentNotCollected = false,
+                    ),
+                banner = CodeBanner(Res.string.financesConfirmedNoRef, false, args = listOf(patient(it))),
+                receiptWarning = result.receiptFailed,
+                alreadyPaid = false,
+            )
+        }
+        reread()
+    }
+
+    /** 409 PAYMENT_ALREADY_CONFIRMED: another payment stands; nothing of it is stamped here, the refreshed row tells. */
+    fun alreadyPaid(ref: String?) {
+        _state.update {
+            it.copy(
+                confirming = null,
+                appointment = it.appointment.copy(canConfirmPayment = false),
+                alreadyPaid = true,
+                alreadyPaidRef = ref,
+            )
+        }
+        reread()
+    }
+
+    fun notCollectedDone() {
+        _state.update {
+            it.copy(
+                notCollecting = null,
+                appointment = it.appointment.copy(paymentNotCollected = true),
+                banner = CodeBanner(Res.string.financesNotCollectedDone, false, args = listOf(patient(it))),
+            )
+        }
+        reread()
+    }
+
+    /** The confirm sheet closed without a result; after an unknown outcome the actions wait for a fresh day. */
+    fun closeConfirm(unknownOutcome: Boolean) {
+        _state.update { it.copy(confirming = null, paymentUnverified = it.paymentUnverified || unknownOutcome) }
+        if (!unknownOutcome) return
+        unverifiedPayments += _state.value.appointment.appointmentId
+        verifying?.cancel() // a check that started before this outcome proves nothing about it
+        verifyPayment()
+    }
+
+    fun closeNotCollected() = _state.update { it.copy(notCollecting = null) }
+
+    /** A 403 from a sheet: the buttons hide and the clinics are read again. */
+    fun forbidden() {
+        _state.update {
+            it.copy(
+                confirming = null,
+                notCollecting = null,
+                appointment = it.appointment.copy(canConfirmPayment = false),
+                banner = CodeBanner(Res.string.financesNoAccessBody),
+            )
+        }
+        // The cached row still says it may be confirmed: drop it, so only the server's fresh row can bring it back.
+        calendar.dropDaysAround(_state.value.appointment.start)
+        reread()
+        viewModelScope.launch { clinics.mine() }
+    }
+
+    /**
+     * Reads the visit's day afresh; the payment actions come back only when that read succeeded (section 5, rule 14).
+     * The confirm sheet dropped the cached day before it closed, so the day is in the cache only from a fresh read.
+     */
+    fun verifyPayment() =
+        checkOnce {
+            reread().join()
+            val id = _state.value.appointment.appointmentId
+            // Verified only when the fresh day holds this visit (an empty or partly unreadable day proves nothing).
+            val day = calendar.state.value.days[_state.value.key(date)].orEmpty()
+            val unverified = day.none { it is CalendarEntry.Appointment && it.appointmentId == id }
+            if (!unverified) unverifiedPayments -= id
+            // Still locked: the read failed, and the screen says so (else Retry looked as if it did nothing); a later
+            // success takes that text away again.
+            _state.update {
+                val banner = if (unverified) CHECK_FAILED else it.banner.takeUnless { b -> b == CHECK_FAILED }
+                it.copy(paymentUnverified = unverified, banner = banner)
+            }
+        }
+
+    /** "To payment": Finances opens on the row's clinic, on this payment. */
+    fun toPayment() {
+        val s = _state.value
+        if (!s.toPayment) return
+        tracker.track(FinancesEvents.PaymentOpened(SOURCE))
+        FinancesFocus.pending.value = FinancesTarget.Payment(s.appointment.paymentRef!!, s.appointment.clinicId)
+    }
+
+    /** "Add receipt" on a visit paid at the clinic (D18): checked here, then uploaded to the payment. */
+    fun pickReceipt(file: DocumentPickerResult?) {
+        val s = _state.value
+        if (file == null || s.receiptBusy || !s.addReceipt) return
+        val clinicId = s.appointment.clinicId ?: return
+        val ref = s.appointment.paymentRef ?: return
+        receiptProblem(file)?.let { problem -> return _state.update { it.copy(banner = CodeBanner(problem)) } }
+        _state.update { it.copy(receiptBusy = true, banner = null) }
+        viewModelScope.launch {
+            val e = finances.attachReceiptTracked(clinicId, ref, file.toReceipt(), tracker, SOURCE).exceptionOrNull()
+            _state.update {
+                if (e == null) {
+                    it.copy(
+                        receiptBusy = false,
+                        receiptWarning = false,
+                        banner = CodeBanner(Res.string.financesReceiptAdded, false),
+                    )
+                } else {
+                    it.copy(
+                        receiptBusy = false,
+                        banner = receiptFailedBanner(e),
+                        // A 403: this clinic no longer lets the user confirm; the clinics' answer decides again.
+                        confirmClinicIds =
+                            if (e is ApiException.Forbidden) it.confirmClinicIds - clinicId else it.confirmClinicIds,
+                    )
+                }
+            }
+            if (e is ApiException.Forbidden) clinics.mine()
+        }
+    }
+
+    /** The visit's day read again (the sheets dropped the cached days first, so no old row can come back). */
+    private fun reread() = viewModelScope.launch { calendar.changed(_state.value.clock, date, doctorId = doctorId) }
+
+    private fun patient(s: PanelUiState) = s.appointment.patientName.orEmpty()
+
     private companion object {
+        val CHECK_FAILED = CodeBanner(Res.string.clinicFinanceLoadFailed)
+        const val SOURCE = "appointment"
         val TICK = 30.seconds
         const val NO_SHOW = "NO_SHOW"
         const val NO_SHOW_NOT_ALLOWED = "NO_SHOW_NOT_ALLOWED"
@@ -530,6 +819,42 @@ class AppointmentPanelViewModel(
     }
 }
 
+/**
+ * Visits whose confirm had an unknown outcome and that no fresh read has checked since (section 5, rule 14), from the
+ * panel or the visit screen: their payment actions stay hidden until one has.
+ * ponytail: in memory only; an app restart forgets it (the server still refuses a second payment with 409).
+ */
+internal val unverifiedPayments = mutableSetOf<Long>()
+
+/**
+ * The server's payment facts of [visit] (`GET appointments/{id}`) on the row [asked] for; the rest of the row stays. A
+ * row that changed meanwhile (a confirm, the live row from a day read) is newer than this answer and stays.
+ */
+internal fun PanelUiState.withVisitPayment(
+    asked: CalendarEntry.Appointment,
+    visit: AppointmentDetail,
+) = if (appointment != asked) this else copy(appointment = asked.withPayment(visit))
+
+private fun CalendarEntry.Appointment.withPayment(visit: AppointmentDetail) =
+    copy(
+        paymentStatus = visit.paymentStatus ?: paymentStatus,
+        paymentChannel = visit.paymentChannel,
+        paymentRef = visit.paymentRef,
+        serviceTitle = visit.serviceTitle,
+        paymentAmountMinor = visit.paymentAmountMinor,
+        paymentCurrency = visit.paymentCurrency,
+        clinicId = visit.clinicId,
+        canConfirmPayment = visit.canConfirmPayment,
+        paymentNotCollected = visit.paymentNotCollected,
+        refundRequired = visit.refundRequired,
+    )
+
+private fun PanelUiState.withClinics(c: ClinicsState) =
+    copy(
+        financeClinicIds = c.clinics.filter { it.canAccessFinances }.mapTo(HashSet()) { it.clinicId },
+        confirmClinicIds = c.clinics.filter { it.canConfirmPayments }.mapTo(HashSet()) { it.clinicId },
+    )
+
 @Composable
 fun AppointmentPanelScreen(
     appointment: CalendarEntry.Appointment,
@@ -555,6 +880,7 @@ fun AppointmentPanelScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.follow() }
     var briefingOpen by remember { mutableStateOf(false) }
+    val pickReceipt = rememberDocumentPickerLauncher(DocumentKinds.ChatAttachment, viewModel::pickReceipt)
     FormExitEffects(state.closed, {}, onClose, viewModel::back)
     AppointmentPanel(
         state,
@@ -579,8 +905,39 @@ fun AppointmentPanelScreen(
             noShow = viewModel::noShow,
             durations = { viewModel.durations },
             patient = onOpenPatient,
+            approvePayment = viewModel::approvePayment,
+            notCollected = viewModel::notCollected,
+            toPayment = viewModel::toPayment,
+            addReceipt = pickReceipt,
+            verifyPayment = viewModel::verifyPayment,
+            retryPaymentRead = viewModel::retryPaymentRead,
         ),
     )
+    // The row's clinic holds the payment; the sheets are opened only when it is known (canConfirm).
+    val clinicId = state.appointment.clinicId
+    if (clinicId != null) {
+        state.confirming?.let { target ->
+            ConfirmPaymentSheet(
+                clinicId,
+                target.copy(doctorName = scope?.name),
+                "appointment",
+                onClose = viewModel::closeConfirm,
+                onConfirmed = viewModel::confirmed,
+                onAlreadyPaid = viewModel::alreadyPaid,
+                onForbidden = viewModel::forbidden,
+            )
+        }
+        state.notCollecting?.let { target ->
+            NotCollectedSheet(
+                clinicId,
+                target.copy(doctorName = scope?.name),
+                "appointment",
+                onClose = viewModel::closeNotCollected,
+                onDone = viewModel::notCollectedDone,
+                onForbidden = viewModel::forbidden,
+            )
+        }
+    }
     state.summary?.let { d ->
         LaunchedEffect(d) {
             viewModel.ui { it.copy(summary = null) }
@@ -620,6 +977,13 @@ class PanelActions(
     val durations: () -> List<Int> = { emptyList() },
     // The patient's record (the name is a link when set and the patient is known).
     val patient: ((Long) -> Unit)? = null,
+    // Finances (DOC-5): the confirm and not-collected sheets, Finances on this payment, a receipt, the day read again.
+    val approvePayment: () -> Unit = {},
+    val notCollected: () -> Unit = {},
+    val toPayment: () -> Unit = {},
+    val addReceipt: () -> Unit = {},
+    val verifyPayment: () -> Unit = {},
+    val retryPaymentRead: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -632,14 +996,28 @@ fun AppointmentPanel(
     val clock = state.clock
     val start = clock.local(a.start)
     val end = clock.local(a.end)
+    // A result (paid, already paid, a receipt that didn't upload, a lost answer, a failed check) sits at the top while
+    // the payment buttons are near the end: back to it, as the clinic workspace does.
+    val scroll = rememberScrollState()
+    val result =
+        state.banner != null || state.receiptWarning || state.alreadyPaid || state.paymentUnverified ||
+            state.paymentReadError != null
+    LaunchedEffect(
+        state.banner,
+        state.receiptWarning,
+        state.alreadyPaid,
+        state.paymentUnverified,
+        state.paymentReadError,
+    ) { if (result) scroll.animateScrollTo(0) }
     Column(Modifier.fillMaxSize().background(ShifaColors.Bg.Canvas)) {
         ShifaSubHeader(tr(Res.string.appointmentDetails), Modifier.statusBarsPadding(), onBack = actions.back)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(ShifaSpacing.Inset.Md),
+            Modifier.weight(1f).verticalScroll(scroll).padding(ShifaSpacing.Inset.Md),
             verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Stack.Md),
         ) {
             codeBanner(state.banner) { actions.ui { it.copy(banner = null) } }?.invoke()
             if (state.late) LateBanner(state, actions)
+            PaymentWarnings(state, actions)
             // Patient, status, when.
             ShifaSection(null) {
                 Column(verticalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Md)) {
@@ -731,6 +1109,7 @@ fun AppointmentPanel(
                     )
                 }
             }
+            PaymentActions(state, actions)
             if (a.isVideo && a.paymentStatus.equals("PENDING", true) && state.changeable) {
                 ShifaSecondaryButton(
                     tr(Res.string.encouragePayment),
@@ -757,8 +1136,101 @@ fun AppointmentPanel(
 private fun StatusChips(a: CalendarEntry.Appointment) =
     Row(horizontalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
         status(a.status)?.let { (label, bg, ink) -> ProfileChip(label, bg, ink) }
-        if (a.showsPayment) payment(a.paymentStatus)?.let { (label, bg, ink) -> ProfileChip(label, bg, ink) }
+        if (a.showsPayment) {
+            payment(a.paymentStatus, a.paymentChannel, a.paymentNotCollected)?.let { (label, bg, ink) ->
+                ProfileChip(label, bg, ink)
+            }
+        }
+        // Beside the payment it qualifies; the way to the refund is To payment, when the user may open it.
+        if (a.refundRequired) RefundOwedChip()
     }
+
+/** The payment's warnings: a lost confirm answer (with Retry), "already paid", a receipt that didn't upload. */
+@Composable
+private fun PaymentWarnings(
+    state: PanelUiState,
+    actions: PanelActions,
+) {
+    if (state.paymentUnverified) {
+        Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
+            ShifaBanner(
+                tr(Res.string.financesPaymentUnverified),
+                Res.drawable.ic_alert_circle_16,
+                ShifaBannerType.Warning,
+            )
+            ShifaLink(tr(Res.string.retry), actions.verifyPayment, enabled = !state.verifying)
+        }
+    }
+    state.paymentReadError?.let { e ->
+        Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S6)) {
+            codeBanner(e)?.invoke()
+            ShifaLink(tr(Res.string.retry), actions.retryPaymentRead, enabled = !state.verifying)
+        }
+    }
+    if (state.alreadyPaid) {
+        ShifaBanner(
+            alreadyPaidText(state.alreadyPaidRef),
+            Res.drawable.ic_alert_circle_16,
+            ShifaBannerType.Warning,
+            onClose = { actions.ui { it.copy(alreadyPaid = false, alreadyPaidRef = null) } },
+        )
+    }
+    if (state.receiptWarning) {
+        ShifaBanner(
+            tr(Res.string.financesReceiptNotUploadedAppointment),
+            Res.drawable.ic_alert_circle_16,
+            ShifaBannerType.Warning,
+            onClose = { actions.ui { it.copy(receiptWarning = false) } },
+        )
+    }
+}
+
+/** The booked service and price, and what the server lets this user do with the payment (DOC-5). */
+@Composable
+private fun PaymentActions(
+    state: PanelUiState,
+    actions: PanelActions,
+) {
+    val a = state.appointment
+    a.serviceTitle?.let { title ->
+        ShifaSection(tr(Res.string.financesServiceLabel)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShifaSize.S8)) {
+                Text(
+                    title,
+                    Modifier.weight(1f),
+                    style = ShifaTextStyles.dialogBody(),
+                    color = ShifaColors.Text.Primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                a.paymentAmountMinor?.let {
+                    Text(
+                        moneyText(it, a.paymentCurrency),
+                        style = ShifaTextStyles.dialogBody(),
+                        color = ShifaColors.Text.Primary,
+                    )
+                }
+            }
+        }
+    }
+    if (state.canConfirm) {
+        ShifaSecondaryButton(tr(Res.string.financesConfirmTitle), actions.approvePayment, Modifier.fillMaxWidth())
+    }
+    if (state.canMarkNotCollected) ShifaLink(tr(Res.string.financesNotCollected), actions.notCollected)
+    if (state.toPayment) {
+        ShifaSecondaryButton(tr(Res.string.financesToPayment), actions.toPayment, Modifier.fillMaxWidth())
+    }
+    if (state.addReceipt) {
+        Column(verticalArrangement = Arrangement.spacedBy(ShifaSize.S4)) {
+            ShifaLink(tr(Res.string.financesAddReceipt), actions.addReceipt, enabled = !state.receiptBusy)
+            Text(
+                tr(Res.string.financesReceiptHint),
+                style = ShifaTextStyles.metaSmall(),
+                color = ShifaColors.Text.Tertiary,
+            )
+        }
+    }
+}
 
 @Composable
 private fun DurationCard(

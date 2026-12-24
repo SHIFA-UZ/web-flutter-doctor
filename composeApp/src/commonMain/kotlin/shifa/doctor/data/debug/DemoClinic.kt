@@ -53,6 +53,9 @@ internal class DemoClinic {
         )
     private val groups = mapOf(1L to ("Endodontics" to 1), 2L to ("Prosthetics" to 2))
 
+    /** The catalogue as it stands (DOC-2: the demo Finances prices a booking with a catalogue item from it). */
+    fun catalogItems(): List<CatalogItem> = catalog
+
     fun handles(path: String): Boolean =
         path == "clinics/1/overview-stats" || path == "clinics/1/members" || path == "clinics/1/finance-settings" ||
             path.startsWith("clinics/1/members/") || path.startsWith("clinics/1/invitations") ||

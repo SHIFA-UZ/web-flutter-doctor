@@ -315,6 +315,13 @@ returns the first response. Standard Spring filter + a small table.
 orchestrator re-reads the plan before retrying and skips a payment that already appears with the same amount and
 minute, marked `ponytail:`.
 
+**Sent since 2026-12-22 (`fix/finance-write-safety`, DOC-1):** the backend's `IdempotencyFilter` covers
+`POST /clinics/{id}/finance/payments` and `…/installment-items/{id}/mark-paid` (production included). The app sends
+`Idempotency-Key` on both, one key per action (`data/api/Idempotency.kt`): Clinic › Finance (pay full, custom amount,
+mark paid), the plan's Record payment, the plan wizard's initial payment and the visit's payment at End. A lost answer
+is retried with the same key and body; the visit's ledger guess is gone. Still without a key: `visit-charges` and
+`treatment-plans/{id}/payments` (the app calls neither).
+
 ## BE-14 Chat cursor and push-driven refresh
 
 **Needed by:** flows `07/01`, `07/02`, `07/10`; tickets CHAT-02, CHAT-03. Spec `15` §4 row 3.
@@ -739,3 +746,70 @@ exception: a Shifa AI draft that arrived after End can still be saved as a note 
 `discard`), as the end-of-visit message promises (UIT B68). That note is not in the filed summary PDF; whichever way
 BE-44 is decided, the AI's notes on a completed visit need the same rule.
 
+
+## BE-45 Finances: approvals, confirm, receipts, payment history, refunds, insights
+
+**Needed by:** the Finances section and the appointment panel's payment actions (finance plan DOC-2 to DOC-13,
+2026-12-22; `docs/implemented/finances.md`). Shapes: `docs/kmp-spec/15-api-reference.md` §2.14. Frozen contract:
+`CONTRACT.md` of the finance plan (outside the repo).
+
+**State on the backend** (no date of deployment: nothing below is on development or production yet):
+
+| Field or route | Backend package | State |
+|---|---|---|
+| `Idempotency-Key` honoured on `…/finance/payments` and `…/mark-paid` | existing filter | On production already (BE-13) |
+| `allowOverpayment` on `POST …/finance/payments`, 409 `PAYMENT_EXCEEDS_OUTSTANDING`, 400 `PAYMENT_CURRENCY_MISMATCH` | BE-W1 | Built on the backend branch `fix/finance-write-safety` (also inside `feature/finances-approvals`), not yet merged or deployed |
+| `GET …/finance/payments` rows: `paymentNumber`, `paymentRef`, `kind`, `reference`, `recordedByUserId`, `recordedByName` (not read by the app) | BE-W1, BE-W4 | Built on `fix/finance-write-safety` and `feature/finances-approvals`, not yet merged or deployed |
+| `me/clinics` rows: `canAccessFinances`, `canConfirmPayments` | BE-W4 | Built on the backend branch `feature/finances-approvals`, not yet merged or deployed |
+| Calendar rows and the doctor's `GET /appointments/{id}`: `paymentChannel`, `paymentRef`, `paymentNumber`, `paidAt`, `serviceTitle`, `serviceId`, `paymentType`, `paymentAmountMinor`, `paymentCurrency`, `clinicId`, `canConfirmPayment`, `paymentNotCollected`, `refundRequired` | BE-W2, BE-W10 | Built on `feature/finances-approvals` (`refundRequired` from the fix branch), not yet merged or deployed |
+| `GET …/finance/approvals`, `GET …/approvals/count` | BE-W9 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `POST …/finance/appointments/{id}/confirm-payment` | BE-W6 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `POST …/finance/appointments/{id}/not-collected` | BE-W7 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `POST` / `GET …/finance/payment-history/{ref}/receipt` | BE-W8 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `POST /schedule/book`: `serviceId`, `catalogItemId`; the answer's service fields | BE-W11 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| The clinic stored on every online payment (D12) | BE-R1 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| The shared read model (refund table, provider registry, security rules) | BE-R2 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `GET …/finance/payment-history`, `GET …/payment-history/{ref}` | BE-R3 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `GET …/finance/insights` | BE-R4 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| `POST …/payment-history/{ref}/refunds` (clinic route) | BE-R5 | Built on `feature/finances-approvals`, not yet merged or deployed |
+| Patient routes (`/patients/me/payments/**`) and the refund notification | BE-R6, BE-R7 | Built on `feature/finances-approvals`, not yet merged or deployed; the doctor app does not call them |
+| Refund back to the card, the provider's own receipt for app payments | BE-R8 and later | Not built in this run |
+
+**Release order:** the backend's `fix/finance-write-safety`, then its `feature/finances-approvals`, on production
+before the doctor app's two branches. Every new field is optional and every new route additive.
+
+**App until then:** an older backend sends none of the new fields, so they read false or null and every payment action
+hides; the Finances tab is hidden (`canAccessFinances` absent = false). A new route that answers 404 or 405 shows "This
+part of Finances isn't available yet." and the badge reads 0. A booking with a service on an older backend books
+without a payment and the app says the service was not saved. The demo backend answers every route
+(`data/debug/DemoFinances.kt`).
+
+**Note (O23, shown in the app now):** a refund lowers the figures of the period in which the payment was paid, so an
+earlier period's "Collected" can change later. Insights says so under the Collected tile (`financesKpiRefundNote`).
+
+## BE-46 Plan detail leaves out a settled visit line while its totals include it
+
+**Needed by:** Clinic › Treatment plans, the visit's plan panel and the plan PDF (backend open point O20 of
+`exec/backend-write.md`).
+
+**Now (on `feature/finances-approvals`, BE-W5):** after a desk confirmation, `GET /treatment-plans/{id}/detail` no
+longer lists the settled service in `lines` (so a client cannot send it back through replace-lines and charge it
+twice), while the plan's totals still include it. A "Visit charges" plan can therefore show a total above the sum of
+its listed lines; the plan PDF likewise.
+
+**Change (if staff find it confusing):** a read-only `settlementLines` field on the detail, so the app can print the
+settled service.
+
+**App until then:** no change; the plan's payments explain the difference.
+
+## BE-47 Insights "To approve": two counts with a doctor filter
+
+**Needed by:** Insights (finance plan O24; backend open point O19 of `exec/backend-read.md`).
+
+**Now (BE-R4, built on `feature/finances-approvals`):** `toApprove.count` counts every doctor (it is the Approvals badge), while
+`toApprove.totals` follows the `doctorId` filter. With a doctor chosen the two can differ.
+
+**Change:** none planned (accepted). If one figure is wanted, a `count` that follows the filter, or a second field.
+
+**App until then:** the tile prints the entry of the answer's currency with that entry's own `count`, never
+`toApprove.count`; the badge comes from `GET …/approvals/count`.

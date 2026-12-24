@@ -14,6 +14,8 @@ data class ApiError(
     val requestId: String? = null,
     // Codes that say more about [code] (`HAS_ACTIVE_OBLIGATIONS`: `UPCOMING_APPOINTMENTS`, `ACTIVE_SUBSCRIPTION`).
     val details: List<String> = emptyList(),
+    // 409 PAYMENT_ALREADY_CONFIRMED: the other payment's reference (PAY-12), absent when this clinic doesn't hold it.
+    val paymentRef: String? = null,
 )
 
 /**
@@ -28,6 +30,10 @@ sealed class ApiException(
 ) : Exception("HTTP $status ${code.orEmpty()} ${requestId.orEmpty()}".trim()) {
     /** The body's `details` codes, when it sent any (never server text). */
     var details: List<String> = emptyList()
+        internal set
+
+    /** The body's `paymentRef` (409 `PAYMENT_ALREADY_CONFIRMED`); a reference is not patient data, never logged. */
+    var paymentRef: String? = null
         internal set
 
     class ValidationError(status: Int, code: String?, requestId: String?) : ApiException(status, code, requestId)

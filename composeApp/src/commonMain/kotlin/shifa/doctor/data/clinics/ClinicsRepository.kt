@@ -44,6 +44,10 @@ data class ClinicsState(
     val selected: MyClinic? get() = clinics.firstOrNull { it.clinicId == selectedId } ?: clinics.firstOrNull()
 
     val hasWorkspace: Boolean get() = clinics.isNotEmpty()
+
+    /** The clinic Finances opens: the selected one when it allows access, else the first that does (server's flag). */
+    val financeClinic: MyClinic?
+        get() = selected?.takeIf { it.canAccessFinances } ?: clinics.firstOrNull { it.canAccessFinances }
 }
 
 /**

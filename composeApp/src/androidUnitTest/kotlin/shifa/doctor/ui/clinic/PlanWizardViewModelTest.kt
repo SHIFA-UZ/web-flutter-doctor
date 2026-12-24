@@ -25,13 +25,17 @@ import shifa.doctor.data.model.ClinicPatient
 import shifa.doctor.data.tracking.RecordingTracker
 import shifa.doctor.data.tracking.events.ClinicEvents
 import shifa.doctor.data.treatmentplans.TreatmentPlansRepository
+import shifa.doctor.generated.resources.Res
+import shifa.doctor.generated.resources.paymentOutcomeUnknown
 import shifa.doctor.stopAll
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlanWizardViewModelTest {
     private val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val keys = java.util.concurrent.CopyOnWriteArrayList<String?>()
     private var linesFail = false
     private var searchFail = false
+    private var paymentFail = false
 
     private val services =
         """[{"key":"c1","kind":"CATALOG","catalogItemId":1,"title":"Root canal","defaultPriceMinor":80000000,"currency":"UZS","offeredByDoctorIds":[21,22]},""" +
@@ -46,6 +50,7 @@ class PlanWizardViewModelTest {
                 val q = req.url.encodedQuery
                 val body = req.body.toByteArray().decodeToString()
                 calls += "${req.method.value} $path" + (if (q.isEmpty()) "" else "?$q") + (if (body.isEmpty()) "" else " $body")
+                if (path == "clinics/2/finance/payments") keys += req.headers["Idempotency-Key"]
                 val json = headersOf(HttpHeaders.ContentType, "application/json")
 
                 fun ok(s: String) = respond(s, HttpStatusCode.OK, json)
@@ -65,6 +70,8 @@ class PlanWizardViewModelTest {
                         ok(
                             """{"id":601,"clinicId":2,"patientId":12,"title":"Molars","status":"DRAFT"}""",
                         )
+                    path == "clinics/2/finance/payments" && paymentFail ->
+                        respond("""{"status":500,"code":"INTERNAL_ERROR"}""", HttpStatusCode.InternalServerError, json)
                     path == "treatment-plans/601/lines" && linesFail ->
                         respond("""{"status":500,"code":"INTERNAL_ERROR"}""", HttpStatusCode.InternalServerError, json)
                     else -> ok("""{"id":601}""")
@@ -202,7 +209,7 @@ class PlanWizardViewModelTest {
             .containsExactly(
                 """POST treatment-plans {"clinicId":2,"patientId":12,"title":"Molars","diagnosis":"K04.0","paymentReminderDays":7,"attendingDoctorId":21,"attendingDoctorIds":[21,22]}""",
                 """POST treatment-plans/601/lines [{"catalogItemId":1,"title":"Root canal","quantity":1,"unitPriceMinor":80000000,"discountMinor":0,"currency":"UZS","sortOrder":0,"status":"PLANNED","specialtyMetadata":"{\"fdi\":\"36\",\"dentition\":\"permanent\",\"source\":\"PLAN_WIZARD\"}"},{"catalogItemId":2,"title":"Crown","quantity":1,"unitPriceMinor":150000000,"discountMinor":0,"currency":"UZS","sortOrder":1,"status":"PLANNED","specialtyMetadata":"{\"fdi\":\"85\",\"dentition\":\"primary\",\"source\":\"PLAN_WIZARD\"}"}]""",
-                """POST clinics/2/finance/payments {"treatmentPlanId":601,"amountMinor":30000000,"currency":"UZS","method":"TRANSFER","memo":"Initial payment at desk"}""",
+                """POST clinics/2/finance/payments {"treatmentPlanId":601,"amountMinor":30000000,"currency":"UZS","method":"TRANSFER","memo":"Initial payment at desk","allowOverpayment":false}""",
                 """POST clinics/2/finance/installment-plans {"treatmentPlanId":601,"totalAmountMinor":200000000,"currency":"UZS","numInstallments":2,"startDate":"2026-11-20","scheduleItems":[{"dueDate":"2026-11-20","amountMinor":10000000},{"dueDate":"2027-01-05","amountMinor":190000000}],"frequency":"MONTHLY"}""",
                 """PATCH treatment-plans/601/status {"status":"ACTIVE"}""",
             ).inOrder()
@@ -327,5 +334,34 @@ class PlanWizardViewModelTest {
                 ),
                 ClinicEvents.PlanWizardAbandoned(1),
             ).inOrder()
+    }
+
+    @Test
+    fun `the initial payment re-sent after a lost answer carries the same key and the amount is locked`() {
+        paymentFail = true
+        val vm = wizard(ClinicPatient(12, "Jasur"))
+        settle { vm.state.value.doctors != null && vm.state.value.services != null }
+        vm.basics { it.copy(title = "Canal") }
+        vm.next()
+        vm.addLine()
+        vm.next()
+        vm.payment { it.copy(initial = "300 000") }
+        vm.next()
+        vm.next()
+        settle { vm.state.value.error != null }
+        assertThat(vm.state.value.error!!.text).isEqualTo(Res.string.paymentOutcomeUnknown)
+        assertThat(vm.state.value.done).containsExactly(SaveStep.Plan, SaveStep.Lines)
+        vm.payment { it.copy(initial = "100", method = PayMethod.Card) }
+        assertThat(vm.state.value.initial).isEqualTo("300 000")
+        assertThat(vm.state.value.method).isEqualTo(PayMethod.Cash)
+        paymentFail = false
+        vm.next()
+        settle { vm.state.value.saved }
+        val payments = posts().filter { it.startsWith("POST clinics/2/finance/payments") }
+        assertThat(payments).hasSize(2)
+        assertThat(payments.distinct()).hasSize(1)
+        assertThat(keys).hasSize(2)
+        assertThat(keys.distinct()).hasSize(1)
+        assertThat(keys.first()).matches("[A-Za-z0-9_-]{8,128}")
     }
 }

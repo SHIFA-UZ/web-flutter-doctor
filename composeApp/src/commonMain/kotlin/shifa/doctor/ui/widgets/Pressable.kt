@@ -56,4 +56,4 @@ fun Modifier.pressable(
         ).pointerHoverIcon(PointerIcon.Hand).clickable(enabled = enabled, role = role, onClick = onClick)
 }
 
-private const val DISABLED_ALPHA = 0.55f // `.sh-press:disabled { opacity: .55 }`
+internal const val DISABLED_ALPHA = 0.55f // `.sh-press:disabled { opacity: .55 }`

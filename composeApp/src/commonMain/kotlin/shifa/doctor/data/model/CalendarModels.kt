@@ -29,6 +29,17 @@ data class CalendarEntryDto(
     val attachmentCount: Int = 0,
     // BE-09 (backend 2026-11-07): the visit's kind, for appointment rows.
     val isVideo: Boolean? = null,
+    // Finances (BE-W10): the payment of the visit, decided by the server. clinicId is the clinic that holds it.
+    val paymentChannel: String? = null,
+    val paymentRef: String? = null,
+    val serviceTitle: String? = null,
+    val paymentAmountMinor: Long? = null,
+    val paymentCurrency: String? = null,
+    val clinicId: Long? = null,
+    val canConfirmPayment: Boolean = false,
+    val paymentNotCollected: Boolean = false,
+    // Paid, then cancelled (or paid after a refund): the clinic owes the patient a refund (BE-W2).
+    val refundRequired: Boolean = false,
 )
 
 /** A calendar row on the doctor's day (03 §7): times are UTC instants; screens show them through `PracticeClock`. */
@@ -65,6 +76,16 @@ sealed interface CalendarEntry {
         val attachmentCount: Int = 0,
         // The backend's flag (BE-09); null from a backend without it.
         val videoFlag: Boolean? = null,
+        // Finances (BE-W10): see CalendarEntryDto. A missing flag hides the action (the server decides).
+        val paymentChannel: String? = null,
+        val paymentRef: String? = null,
+        val serviceTitle: String? = null,
+        val paymentAmountMinor: Long? = null,
+        val paymentCurrency: String? = null,
+        val clinicId: Long? = null,
+        val canConfirmPayment: Boolean = false,
+        val paymentNotCollected: Boolean = false,
+        val refundRequired: Boolean = false,
     ) : CalendarEntry {
         val kind: VisitKind get() = VisitKind.of(videoFlag, location)
 
@@ -116,6 +137,15 @@ sealed interface CalendarEntry {
                         dto.briefingStatus,
                         dto.attachmentCount,
                         dto.isVideo,
+                        dto.paymentChannel,
+                        dto.paymentRef,
+                        dto.serviceTitle,
+                        dto.paymentAmountMinor,
+                        dto.paymentCurrency,
+                        dto.clinicId,
+                        dto.canConfirmPayment,
+                        dto.paymentNotCollected,
+                        dto.refundRequired,
                     )
                 "BLOCKED" -> Blocked(start, end, dto.blockId, dto.blockReason, dto.locationId, dto.locationLabel)
                 else -> FreeSlot(start, end, dto.locationId, dto.locationLabel)

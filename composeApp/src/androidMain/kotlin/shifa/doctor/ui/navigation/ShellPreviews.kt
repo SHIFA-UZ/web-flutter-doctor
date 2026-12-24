@@ -139,6 +139,41 @@ internal fun ShellStaffSidebarPreview() =
         )
     }
 
+// DOC-2: Finances listed (a clinic admin) with 4 payments to approve: the sidebar, the More sheet, a staff admin's bar.
+private val financeState = wideState.copy(canFinances = true, approvalsCount = 4)
+
+@Preview(widthDp = 1440, heightDp = 960)
+@Composable
+internal fun ShellSidebarFinancesPreview() =
+    PreviewTheme {
+        MainScreenContent(
+            financeState.copy(tab = ShellTab.Finances),
+            ShellActions(),
+            route = { ShellRouteStandIn() },
+            identity = wideIdentity,
+        )
+    }
+
+@Preview(widthDp = 402, heightDp = 640)
+@Composable
+internal fun MoreSheetFinancesPreview() =
+    PreviewTheme {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            MoreSheetContent(financeState, ShellActions())
+        }
+    }
+
+@Preview(widthDp = 402, heightDp = 874)
+@Composable
+internal fun ShellStaffFinancesPreview() =
+    PreviewTheme {
+        MainScreenContent(
+            ShellUiState(staff = true, chatUnread = 2, canFinances = true, approvalsCount = 4),
+            ShellActions(),
+            route = { ShellRouteStandIn() },
+        )
+    }
+
 // The shell's frame only: the tab's own screen reads repositories and the clock (its own previews cover it).
 @Composable
 private fun ShellRouteStandIn() = Box(Modifier.fillMaxSize().background(shifa.doctor.ui.theme.ShifaColors.Bg.Canvas))

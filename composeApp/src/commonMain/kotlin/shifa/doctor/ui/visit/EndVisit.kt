@@ -51,6 +51,8 @@ import shifa.doctor.generated.resources.endingAppointment
 import shifa.doctor.generated.resources.ic_check_16
 import shifa.doctor.generated.resources.openSummary
 import shifa.doctor.generated.resources.paymentMethodCardTerminal
+import shifa.doctor.generated.resources.paymentOverOutstanding
+import shifa.doctor.generated.resources.paymentRecordAnyway
 import shifa.doctor.generated.resources.retrySummary
 import shifa.doctor.generated.resources.signatureNotYet
 import shifa.doctor.generated.resources.stepApplyingPlan
@@ -130,7 +132,14 @@ internal fun EndConfirm(
     val waiting = sig == SignatureState.Waiting
     ShifaDialogSheet(
         tr(Res.string.endVisitTitle),
-        tr(if (waiting) Res.string.endAnyway else Res.string.endVisitTitle),
+        tr(
+            when {
+                // The last End's payment was refused as more than the outstanding: this End sends it as allowed.
+                plan.overRefused -> Res.string.paymentRecordAnyway
+                waiting -> Res.string.endAnyway
+                else -> Res.string.endVisitTitle
+            },
+        ),
         actions.end,
         body = tr(Res.string.endVisitSub, state.visit?.patientName.orEmpty(), schedule, minutes),
         tone = DialogTone.Destructive,
@@ -206,6 +215,13 @@ internal fun EndConfirm(
             if (nothing) {
                 Text(
                     tr(Res.string.endVisitNothingToSave),
+                    style = ShifaTextStyles.metaSmall(),
+                    color = ShifaColors.Text.Warning,
+                )
+            }
+            if (plan.overRefused) {
+                Text(
+                    tr(Res.string.paymentOverOutstanding),
                     style = ShifaTextStyles.metaSmall(),
                     color = ShifaColors.Text.Warning,
                 )

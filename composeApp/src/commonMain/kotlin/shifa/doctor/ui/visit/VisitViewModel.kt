@@ -82,6 +82,7 @@ import shifa.doctor.generated.resources.aiNotesUploaded
 import shifa.doctor.generated.resources.amountGreaterThanZero
 import shifa.doctor.generated.resources.appointmentLoadFailed
 import shifa.doctor.generated.resources.appointmentPlanNoLinesOnTooth
+import shifa.doctor.generated.resources.clinicFinanceLoadFailed
 import shifa.doctor.generated.resources.dentalDocSaveFailed
 import shifa.doctor.generated.resources.dentalLoadFailed
 import shifa.doctor.generated.resources.endFailed
@@ -97,7 +98,9 @@ import shifa.doctor.generated.resources.saveFailed
 import shifa.doctor.generated.resources.scribeUploadFailed
 import shifa.doctor.generated.resources.signatureRequestFailed
 import shifa.doctor.generated.resources.summaryNotSaved
+import shifa.doctor.ui.calendar.unverifiedPayments
 import shifa.doctor.ui.emailcode.CodeBanner
+import shifa.doctor.ui.finances.SheetOutcome
 import shifa.doctor.ui.navigation.Notice
 import shifa.doctor.ui.navigation.ShellNotice
 import shifa.doctor.ui.patients.chronicWarned
@@ -219,6 +222,10 @@ data class VisitUiState(
     val photoSheet: PhotoKind? = null,
     val photoPending: PhotoKind? = null,
     val cameraDenied: Boolean = false,
+    // FU-D1: a payment confirm (here or in the panel) had an unknown outcome and no read has checked it since.
+    val paymentUnverified: Boolean = false,
+    // That check (Retry) runs: its link is off until it answers.
+    val verifyingPayment: Boolean = false,
 ) {
     val kind: VisitKind get() = visit?.kind ?: VisitKind.InPerson
 
@@ -262,7 +269,7 @@ class VisitViewModel(
     videoRepo: VideoRepository = videoRepository,
     private val tracker: Tracker = Tracking,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(VisitUiState())
+    private val _state = MutableStateFlow(VisitUiState(paymentUnverified = appointmentId in unverifiedPayments))
     val state: StateFlow<VisitUiState> = _state.asStateFlow()
 
     val notes =
@@ -297,9 +304,17 @@ class VisitViewModel(
 
     private var watching: Job? = null
 
+    // FU-D1: bumped when a confirm sheet ends on this screen. A read requested before the last bump keeps the payment as
+    // the screen settled it and can't lift a newer lock; [verifying] is the one payment check out, from [verifySince].
+    private var paymentEpoch = 0
+    private var verifying: Job? = null
+    private var checkFailed: CodeBanner? = null // the last failed payment check's text
+    private var verifySince = -1
+
     fun load() {
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
+            val since = paymentEpoch
             val visit =
                 appointments.detail(appointmentId).getOrElse { e ->
                     return@launch _state.update {
@@ -326,7 +341,6 @@ class VisitViewModel(
             _state.update {
                 it.copy(
                     loading = false,
-                    visit = visit,
                     dental = dental,
                     // The profession's mode on the first open only (05 §2.4: never over the doctor's choice).
                     mode = if (it.visit == null && dental) VisitMode.Dental else it.mode,
@@ -337,7 +351,7 @@ class VisitViewModel(
                                 warned::add,
                             ) == true
                         ),
-                )
+                ).withRead(visit, since)
             }
             // UIT B64 (C-3): opening a confirmed in-person visit inside its start window starts it, so the panel and Home
             // offer Continue afterwards. Best effort: the workspace works either way.
@@ -418,13 +432,16 @@ class VisitViewModel(
         if (!front || _state.value.readOnly) return
         watching =
             viewModelScope.launch {
+                // Each read starts after the one before it was taken.
+                var since = paymentEpoch
                 appointments.signatureUpdates(appointmentId).collect { r ->
                     r.getOrNull()?.let { d ->
                         if (_state.value.signature == SignatureState.Waiting && d.signature == SignatureState.Signed) {
                             tracker.track(VisitEvents.VisitPatientSigned)
                         }
-                        _state.update { it.copy(visit = d) }
+                        _state.update { it.withRead(d, since) }
                     }
+                    since = paymentEpoch
                 }
             }
     }
@@ -925,6 +942,67 @@ class VisitViewModel(
 
     fun ui(change: (VisitUiState) -> VisitUiState) = _state.update(change)
 
+    /** A confirm sheet ended on this screen (FU-D1): the visit as it says; anything but a confirm is read again. */
+    fun paymentSheetEnded(
+        outcome: SheetOutcome?,
+        financeAccess: Boolean,
+    ) {
+        paymentEpoch++
+        if (outcome == null) unverifiedPayments += appointmentId
+        _state.update { it.afterConfirm(outcome, financeAccess) }
+        if (outcome !is SheetOutcome.Confirmed) verifyPayment()
+    }
+
+    /**
+     * The visit's payment facts read again after a confirm that didn't end confirmed, and Retry: the server's fields
+     * decide what shows (the paid note, or the button again). Only the payment fields are taken, so an End or a
+     * signature meanwhile stays. A failed read keeps an unverified payment locked. One check at a time: a second tap
+     * while one is out does nothing; a sheet ending meanwhile replaces it.
+     */
+    fun verifyPayment() {
+        if (verifying?.isActive == true && verifySince == paymentEpoch) return
+        verifying?.cancel()
+        val since = paymentEpoch
+        verifySince = since
+        _state.update { it.copy(verifyingPayment = true) }
+        verifying =
+            viewModelScope.launch {
+                appointments.detail(appointmentId).fold(
+                    { d ->
+                        _state.update { s ->
+                            // A success takes an earlier failed check's text away.
+                            val banner = s.banner.takeUnless { it == checkFailed }
+                            s.withRead(s.visit?.withPaymentOf(d) ?: d, since)
+                                .copy(verifyingPayment = false, banner = banner)
+                        }
+                    },
+                    // A lock stays; the screen says why (else Retry looked as if it did nothing). Without a lock the
+                    // sheet's own message (already paid, no access) stays.
+                    { e ->
+                        val text = e.toUserMessage(Res.string.clinicFinanceLoadFailed)
+                        val failed = CodeBanner(text, requestId = e.requestId).also { checkFailed = it }
+                        _state.update {
+                            it.copy(verifyingPayment = false, banner = if (it.paymentUnverified) failed else it.banner)
+                        }
+                    },
+                )
+            }
+    }
+
+    /**
+     * [read], requested at payment epoch [since], as the visit. Older than the screen's last payment change, its payment
+     * fields give way to the screen's; fresh, it is the server's word and lifts an unverified lock, here and for the
+     * appointment panel (section 5, rule 14).
+     */
+    private fun VisitUiState.withRead(
+        read: AppointmentDetail,
+        since: Int,
+    ): VisitUiState {
+        if (since != paymentEpoch) return copy(visit = visit?.let { read.withPaymentOf(it) } ?: read)
+        unverifiedPayments -= appointmentId
+        return copy(visit = read, paymentUnverified = false)
+    }
+
     /** DENTAL-03: the plan's part of the summary: lines completed and the payment in this visit; null when neither. */
     private fun planSummary(labels: EndLabels): VisitSummaryPlan? {
         val p = plan.state.value
@@ -934,8 +1012,9 @@ class VisitViewModel(
         return VisitSummaryPlan(
             title = d.summary.title?.takeIf { it.isNotBlank() } ?: "${labels.untitledPlan} #${d.summary.id}",
             totalMinor = d.summary.totalMinor,
-            paidMinor = d.summary.paidMinor,
-            owedMinor = d.summary.owedMinor,
+            // Not refreshed after this visit's payment: left out rather than printed stale.
+            paidMinor = d.summary.paidMinor.takeUnless { p.totalsStale },
+            owedMinor = d.summary.owedMinor.takeUnless { p.totalsStale },
             currency = d.summary.currency,
             lines = done.map { PlanSummaryLine(it.tooth, it.title, it.lineTotalMinor, it.currency) },
             payment = p.recorded?.let { it to labels.method(p.method) },

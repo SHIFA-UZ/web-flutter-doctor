@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -35,12 +36,15 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import shifa.doctor.generated.resources.Res
+import shifa.doctor.generated.resources.ic_chev_d_20
 import shifa.doctor.generated.resources.ic_chev_l_16
 import shifa.doctor.generated.resources.ic_chev_r_16
+import shifa.doctor.generated.resources.ic_chev_u_20
 import shifa.doctor.ui.theme.ShifaColors
 import shifa.doctor.ui.theme.ShifaRadius
 import shifa.doctor.ui.theme.ShifaSize
@@ -102,15 +106,28 @@ fun DataTableCard(
     }
 }
 
-/** A column of a [DataTable]: its heading and its share of the width. */
+/**
+ * A column of a [DataTable]: its heading and its share of the width. With a [sortKey] (and the table's `onSort`) the
+ * heading is a button; [sortLabel] is its screen-reader description, filled by the caller (the kit names no feature).
+ */
 class TableColumn(
     val title: String,
     val weight: Float = 1f,
+    val sortKey: String? = null,
+    val sortLabel: String? = null,
+)
+
+/** The column a [DataTable] is sorted by ([TableColumn.sortKey]) and its direction. */
+class TableSort(
+    val key: String,
+    val descending: Boolean,
 )
 
 /**
  * `.dr-table` from `breakpoint-split-pane` up (WEB-07): the headings on the canvas tint, one row per item with a rule
- * under it and the hover tint; [onRowClick] makes rows buttons. [cell] draws column [column] of [row].
+ * under it and the hover tint; [onRowClick] makes rows buttons. [cell] draws column [column] of [row]. With [onSort],
+ * a column with a sort key is a button that calls it with that key; the [sort] column shows its direction. A
+ * [selected] row has the selected fill (as `DataTableCard(selected = …)`).
  */
 @Composable
 fun <T> DataTable(
@@ -118,6 +135,10 @@ fun <T> DataTable(
     rows: List<T>,
     onRowClick: ((T) -> Unit)?,
     modifier: Modifier = Modifier,
+    sort: TableSort? = null,
+    onSort: ((String) -> Unit)? = null,
+    selected: (T) -> Boolean = { false },
+    dimmed: (T) -> Boolean = { false }, // a row being opened: like a disabled control until it opens
     cell: @Composable (row: T, column: Int) -> Unit,
 ) = Column(modifier.fillMaxWidth().background(ShifaColors.Bg.Surface, ShifaRadius.ControlLg).padding(ShifaSize.S8)) {
     Row(
@@ -128,12 +149,49 @@ fun <T> DataTable(
         horizontalArrangement = Arrangement.spacedBy(ShifaSpacing.Gap.Md),
     ) {
         columns.forEach {
-            Text(
-                it.title,
-                Modifier.weight(it.weight),
-                style = ShifaTextStyles.tableHead(),
-                color = ShifaColors.Text.Secondary,
-            )
+            val key = it.sortKey
+            if (key == null || onSort == null) {
+                // A header never breaks inside a word: one line, cut at its end when the column is too narrow.
+                Text(
+                    it.title,
+                    Modifier.weight(it.weight),
+                    style = ShifaTextStyles.tableHead(),
+                    color = ShifaColors.Text.Secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Row(
+                    Modifier
+                        .weight(it.weight)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(role = Role.Button) { onSort(key) }
+                        .semantics(mergeDescendants = true) {
+                            it.sortLabel?.let { label -> contentDescription = label }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(ShifaSize.S4),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        it.title,
+                        Modifier.weight(1f, fill = false),
+                        style = ShifaTextStyles.tableHead(),
+                        color = ShifaColors.Text.Secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (sort?.key == key) {
+                        Icon(
+                            painterResource(
+                                if (sort.descending) Res.drawable.ic_chev_d_20 else Res.drawable.ic_chev_u_20,
+                            ),
+                            null,
+                            Modifier.size(ShifaSize.S16),
+                            tint = ShifaColors.Text.Secondary,
+                        )
+                    }
+                }
+            }
         }
     }
     rows.forEach { row ->
@@ -142,7 +200,14 @@ fun <T> DataTable(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (hovered && onRowClick != null) ShifaColors.Bg.Hover else Color.Transparent)
+                .then(if (dimmed(row)) Modifier.alpha(DISABLED_ALPHA) else Modifier)
+                .background(
+                    when {
+                        selected(row) -> ShifaColors.Bg.Selected
+                        hovered && onRowClick != null -> ShifaColors.Bg.Hover
+                        else -> Color.Transparent
+                    },
+                )
                 .hoverable(hover)
                 .then(
                     onRowClick?.let {

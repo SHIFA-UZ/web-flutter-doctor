@@ -53,6 +53,34 @@
         <item quantity="one">Discard %1$s ticked item?</item>
         <item quantity="other">Discard %1$s ticked items?</item>
     </plurals>
+    <plurals name="financesBucketSummary">
+        <item quantity="one">%1$s from %2$s payment</item>
+        <item quantity="other">%1$s from %2$s payments</item>
+    </plurals>
+    <plurals name="financesDoctorToApprove">
+        <item quantity="one">%1$s: %2$s payment to approve</item>
+        <item quantity="other">%1$s: %2$s payments to approve</item>
+    </plurals>
+    <plurals name="financesHistoryRange">
+        <item quantity="one">%1$s–%2$s of %3$s payment · %4$s collected</item>
+        <item quantity="other">%1$s–%2$s of %3$s payments · %4$s collected</item>
+    </plurals>
+    <plurals name="financesPaymentsCount">
+        <item quantity="one">%1$s payment</item>
+        <item quantity="other">%1$s payments</item>
+    </plurals>
+    <plurals name="financesRefundsCount">
+        <item quantity="one">%1$s refund</item>
+        <item quantity="other">%1$s refunds</item>
+    </plurals>
+    <plurals name="financesShareOfCollected">
+        <item quantity="one">%1$s% of collected · %2$s payment</item>
+        <item quantity="other">%1$s% of collected · %2$s payments</item>
+    </plurals>
+    <plurals name="financesToApproveFoot">
+        <item quantity="one">%1$s clinic payment up to today</item>
+        <item quantity="other">%1$s clinic payments up to today</item>
+    </plurals>
     <plurals name="followUpTasksCount">
         <item quantity="one">%1$s follow-up task</item>
         <item quantity="other">%1$s follow-up tasks</item>

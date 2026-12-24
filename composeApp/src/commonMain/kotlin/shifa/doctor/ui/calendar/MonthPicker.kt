@@ -50,6 +50,18 @@ import shifa.doctor.generated.resources.monthMarch
 import shifa.doctor.generated.resources.monthMay
 import shifa.doctor.generated.resources.monthNovember
 import shifa.doctor.generated.resources.monthOctober
+import shifa.doctor.generated.resources.monthOfApril
+import shifa.doctor.generated.resources.monthOfAugust
+import shifa.doctor.generated.resources.monthOfDecember
+import shifa.doctor.generated.resources.monthOfFebruary
+import shifa.doctor.generated.resources.monthOfJanuary
+import shifa.doctor.generated.resources.monthOfJuly
+import shifa.doctor.generated.resources.monthOfJune
+import shifa.doctor.generated.resources.monthOfMarch
+import shifa.doctor.generated.resources.monthOfMay
+import shifa.doctor.generated.resources.monthOfNovember
+import shifa.doctor.generated.resources.monthOfOctober
+import shifa.doctor.generated.resources.monthOfSeptember
 import shifa.doctor.generated.resources.monthSeptember
 import shifa.doctor.generated.resources.nextMonth
 import shifa.doctor.generated.resources.previousMonth
@@ -315,6 +327,27 @@ internal val WEEKDAYS: List<StringResource> =
             else -> Res.string.sunday
         }
     }
+
+// A month after a day number ("20 декабря 2026"): Russian takes the genitive; English and Uzbek keep the name.
+private val MONTHS_OF: List<StringResource> =
+    listOf(
+        Res.string.monthOfJanuary,
+        Res.string.monthOfFebruary,
+        Res.string.monthOfMarch,
+        Res.string.monthOfApril,
+        Res.string.monthOfMay,
+        Res.string.monthOfJune,
+        Res.string.monthOfJuly,
+        Res.string.monthOfAugust,
+        Res.string.monthOfSeptember,
+        Res.string.monthOfOctober,
+        Res.string.monthOfNovember,
+        Res.string.monthOfDecember,
+    )
+
+/** "4 November 2026" ("4 ноября 2026"), the month in the app's language. */
+@Composable
+internal fun longDate(date: LocalDate) = "${date.dayOfMonth} ${tr(MONTHS_OF[date.monthNumber - 1])} ${date.year}"
 
 /** The month's title, shared with the header ("November 2026"). */
 @Composable
